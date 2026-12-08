@@ -13,7 +13,7 @@ import GroupingEditor from "./GroupingEditor";
 import AdminTabs from "./AdminTabs";
 import BudgetEditor from "./BudgetEditor";
 
-const CHAN_SUGGEST = ["In-House", "In-store", "App & Website", "Delivery", "Catering", "3PD Catering", "Other"];
+const CHAN_SUGGEST = ["In-store", "App & Website", "Delivery", "Catering", "3PD Catering", "Other"];
 const CAT_SUGGEST = ["Bowls", "Pita & Gyrito", "Sides", "Drinks", "Desserts", "Deals", "Catering", "Other"];
 
 export const metadata = { title: "Admin · Gyro Republic" };
@@ -96,7 +96,7 @@ async function AdminBody() {
             <>
               <GroupingEditor
                 title="Channels"
-                note="Each row shows the channel it currently maps to — your saved mapping, or the built-in default the dashboard is built with. Edit any value and Save to update; clear a field to fall back to the built-in default. The same channel on multiple rows merges them (e.g. both in-house menus → In-House)."
+                note="Each row shows the channel it currently maps to — your saved mapping, or the built-in default the dashboard is built with. Edit any value and Save to update; clear a field to fall back to the built-in default. The same channel on multiple rows merges them (e.g. both dine-in menus → In-store)."
                 sections={[{ key: "channelByMenu", label: "Menus", values: dims.menus }, { key: "channelByDining", label: "Dining options", values: dims.dining }]}
                 initial={chInit} aLabel="Channel" suggestions={CHAN_SUGGEST} action={saveChannelsAction}
               />

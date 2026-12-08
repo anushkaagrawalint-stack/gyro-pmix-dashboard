@@ -407,3 +407,7 @@ tr.lr td:first-child{padding-left:74px;background:var(--s2)!important}
 .kd.dn{color:#ef4444}
 .kd.neu{color:var(--mu)}
 .kd .kdl{font-weight:600;color:var(--mu);font-size:9px}
+
+/* budget number inputs: hide the up/down spinner arrows */
+input.budin::-webkit-outer-spin-button,input.budin::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+input.budin{-moz-appearance:textfield;appearance:textfield}

@@ -127,7 +127,10 @@ export default function BudgetEditor({
                       <td style={{ ...td, textAlign: "left" }}>{l.line}</td>
                       {locations.map((loc) => (
                         <td key={loc} style={td}>
-                          <input type="number" min={0} step="0.01" inputMode="decimal" value={amt(col, loc, l.line)} onChange={(e) => setAmt(loc, l.line, e.target.value)} placeholder="–" style={inp} />
+                          <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+                            <span style={dollarSign}>$</span>
+                            <input className="budin" type="number" min={0} step="0.01" inputMode="decimal" value={amt(col, loc, l.line)} onChange={(e) => setAmt(loc, l.line, e.target.value)} placeholder="–" style={{ ...inp, paddingLeft: 16 }} />
+                          </div>
                         </td>
                       ))}
                     </tr>
@@ -176,5 +179,6 @@ const tdh: React.CSSProperties = { padding: "6px 8px", textAlign: "center", font
 const td: React.CSSProperties = { padding: "4px 8px", textAlign: "center" };
 const catRow: React.CSSProperties = { padding: "6px 8px", fontSize: 10.5, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em", color: "var(--mu)", background: "var(--bg)" };
 const inp: React.CSSProperties = { width: "100%", minWidth: 72, boxSizing: "border-box", padding: "5px 7px", fontSize: 12, color: "var(--ink)", background: "var(--bg)", border: "1px solid var(--ln)", borderRadius: 6, outline: "none", textAlign: "right", fontFamily: "var(--font-inter)" };
+const dollarSign: React.CSSProperties = { position: "absolute", left: 7, fontSize: 11, color: "var(--mu)", pointerEvents: "none" };
 const saveBtn: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: "#fff", background: "var(--ac)", border: "none", borderRadius: 7, padding: "9px 16px", cursor: "pointer" };
 const ghostBtn: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: "var(--ink)", background: "transparent", border: "1px solid var(--ln)", borderRadius: 7, padding: "9px 14px", cursor: "pointer" };

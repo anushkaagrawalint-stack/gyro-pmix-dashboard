@@ -33,6 +33,18 @@ export default function GroupingEditor({
     setState((s) => ({ ...s, [sk]: { ...s[sk], [v]: { a: val } } }));
   const ckey = (sk: string, v: string) => `${sk}||${v}`;
 
+  // Unsaved-change tracking: compare the working state against a baseline that
+  // resets to the saved values after each successful save.
+  // Unsaved-change baseline. After a successful save the just-submitted state becomes the new
+  // baseline, via adjust-state-during-render (React's supported pattern — no effect needed).
+  const [baseline, setBaseline] = useState<Init>(initial);
+  const [seenRes, setSeenRes] = useState(res);
+  if (res !== seenRes) { setSeenRes(res); if (res?.ok) setBaseline(state); }
+  const aOf = (b: Init, sk: string, v: string) => (b[sk]?.[v]?.a ?? "");
+  const secChanged = (sec: Section) => sec.values.filter((v) => aOf(state, sec.key, v) !== aOf(baseline, sec.key, v)).length;
+  const totalChanged = sections.reduce((n, sec) => n + secChanged(sec), 0);
+  const dirty = totalChanged > 0;
+
   // Suggestions = the built-in presets + every custom name already entered anywhere
   // in this editor, so a value you invent on one row becomes reusable on every row.
   const aSuggest = (() => {
@@ -54,9 +66,11 @@ export default function GroupingEditor({
       <input type="hidden" name="data" value={JSON.stringify(state)} />
       <datalist id={aListId}>{aSuggest.map((s) => <option key={s} value={s} />)}</datalist>
 
-      {sections.map((sec) => (
-        <div key={sec.key} style={{ marginBottom: 18 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em", color: "var(--mu)", margin: "0 0 8px" }}>{sec.label}</div>
+      {sections.map((sec) => { const nch = secChanged(sec); return (
+        <div key={sec.key} style={{ marginBottom: 18, ...(nch ? { borderLeft: "3px solid var(--ac)", paddingLeft: 11, marginLeft: -14 } : {}) }}>
+          <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em", color: nch ? "var(--ac)" : "var(--mu)", margin: "0 0 8px", display: "flex", alignItems: "center", gap: 8 }}>
+            {sec.label}{nch > 0 && <span style={unsavedChip}>● {nch} unsaved</span>}
+          </div>
           <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead>
@@ -94,11 +108,14 @@ export default function GroupingEditor({
             </table>
           </div>
         </div>
-      ))}
+      ); })}
 
       {res?.error && <p style={{ color: "#ef4444", fontSize: 12.5, margin: "0 0 10px" }}>{res.error}</p>}
       {res?.ok && <p style={{ color: "#10b981", fontSize: 12.5, margin: "0 0 10px" }}>{res.ok}</p>}
-      <button type="submit" disabled={pending} style={{ ...saveBtn, opacity: pending ? 0.7 : 1 }}>{pending ? "Saving…" : "Save " + title.toLowerCase()}</button>
+      <div style={{ position: "sticky", bottom: 0, zIndex: 2, display: "flex", alignItems: "center", gap: 12, marginTop: 10, padding: "12px 0 4px", background: "var(--sf)", borderTop: `1px solid ${dirty ? "var(--ac)" : "var(--ln)"}` }}>
+        <button type="submit" disabled={pending || !dirty} style={{ ...saveBtn, opacity: pending || !dirty ? 0.5 : 1, cursor: pending || !dirty ? "default" : "pointer" }}>{pending ? "Saving…" : "Save changes"}</button>
+        <span style={{ fontSize: 12, fontWeight: 600, color: dirty ? "var(--ac)" : "var(--mu)" }}>{dirty ? `${totalChanged} unsaved ${totalChanged === 1 ? "change" : "changes"}` : "No unsaved changes"}</span>
+      </div>
     </form>
   );
 }
@@ -110,3 +127,4 @@ const td: React.CSSProperties = { padding: "7px 10px" };
 const inp: React.CSSProperties = { width: "100%", minWidth: 120, boxSizing: "border-box", padding: "6px 9px", fontSize: 12.5, color: "var(--ink)", background: "var(--bg)", border: "1px solid var(--ln)", borderRadius: 6, outline: "none", fontFamily: "var(--font-inter)" };
 const saveBtn: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: "#fff", background: "var(--ac)", border: "none", borderRadius: 7, padding: "8px 16px", cursor: "pointer" };
 const miniBtn: React.CSSProperties = { flex: "0 0 auto", width: 30, fontSize: 12, color: "var(--ink)", background: "var(--bg)", border: "1px solid var(--ln)", borderRadius: 6, cursor: "pointer" };
+const unsavedChip: React.CSSProperties = { fontSize: 10, fontWeight: 700, color: "var(--ac)", border: "1px solid var(--ac)", borderRadius: 999, padding: "1px 7px", textTransform: "none", letterSpacing: 0 };
