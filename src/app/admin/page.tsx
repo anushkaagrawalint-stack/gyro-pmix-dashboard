@@ -1,14 +1,17 @@
 import { Suspense } from "react";
 import { requireRole, visibleUsers, canDeleteUser } from "@/lib/auth";
 import { listUsers } from "@/lib/users";
-import { getOpenLocations, getGrouping } from "@/lib/settings";
+import { getOpenLocations, getGrouping, getBudget } from "@/lib/settings";
 import { getToastDimensions } from "@/lib/toastDims";
+import { defaultChannelOfMenu, defaultChannelOfDining, defaultCategoryOfGroup } from "@/lib/groupingDefaults";
 import { LOCATIONS } from "@/lib/locations";
 import { logout } from "@/app/actions/auth";
-import { setOpenLocationsAction, saveChannelsAction, saveCategoriesAction } from "./actions";
+import { setOpenLocationsAction, saveChannelsAction, saveCategoriesAction, saveBudgetAction } from "./actions";
 import AddUserForm from "./AddUserForm";
 import UserRow from "./UserRow";
 import GroupingEditor from "./GroupingEditor";
+import AdminTabs from "./AdminTabs";
+import BudgetEditor from "./BudgetEditor";
 
 const CHAN_SUGGEST = ["In-House", "In-store", "App & Website", "Delivery", "Catering", "3PD Catering", "Other"];
 const CAT_SUGGEST = ["Bowls", "Pita & Gyrito", "Sides", "Drinks", "Desserts", "Deals", "Catering", "Other"];
@@ -27,13 +30,16 @@ async function AdminBody() {
   const viewer = await requireRole(["admin", "owner"]);
   const users = visibleUsers(viewer, await listUsers());
   const open = await getOpenLocations();
-  const [dims, g] = await Promise.all([getToastDimensions(), getGrouping()]);
+  const [dims, g, budget] = await Promise.all([getToastDimensions(), getGrouping(), getBudget()]);
+  const budgetLocations = (open.length ? open : [...LOCATIONS]).filter((l) => (LOCATIONS as readonly string[]).includes(l));
+  // Pre-fill each input with the CURRENT effective mapping: a saved override if the owner set one,
+  // otherwise the built-in default the dashboard is built with — so they see the real configuration.
   const chInit = {
-    channelByMenu: Object.fromEntries(dims.menus.map((m) => [m, { a: g.channelByMenu[m]?.channel ?? "", b: g.channelByMenu[m]?.sub ?? "" }])),
-    channelByDining: Object.fromEntries(dims.dining.map((d) => [d, { a: g.channelByDining[d]?.channel ?? "", b: g.channelByDining[d]?.sub ?? "" }])),
+    channelByMenu: Object.fromEntries(dims.menus.map((m) => [m, { a: g.channelByMenu[m]?.channel ?? defaultChannelOfMenu(m) }])),
+    channelByDining: Object.fromEntries(dims.dining.map((d) => [d, { a: g.channelByDining[d]?.channel ?? defaultChannelOfDining(d) }])),
   };
   const catInit = {
-    categoryByGroup: Object.fromEntries(dims.groups.map((gr) => [gr, { a: g.categoryByGroup[gr]?.category ?? "", b: g.categoryByGroup[gr]?.sub ?? "" }])),
+    categoryByGroup: Object.fromEntries(dims.groups.map((gr) => [gr, { a: g.categoryByGroup[gr]?.category ?? defaultCategoryOfGroup(gr) }])),
   };
 
   return (
@@ -48,73 +54,64 @@ async function AdminBody() {
         </div>
       </header>
 
-      <main style={{ maxWidth: 1000, margin: "0 auto", padding: "24px 22px", display: "grid", gap: 22 }}>
-        {/* Open / closed locations */}
-        <section style={card}>
-          <h3 style={h3}>Store locations</h3>
-          <p style={{ fontSize: 12, color: "var(--mu)", margin: "0 0 14px" }}>Checked = open. Unchecked stores are treated as closed and excluded from all dashboard data for everyone.</p>
-          <form action={setOpenLocationsAction} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-            {LOCATIONS.map((l) => (
-              <label key={l} style={chk}>
-                <input type="checkbox" name="open" value={l} defaultChecked={open.includes(l)} /> {l}
-              </label>
-            ))}
-            <button style={{ ...saveBtn, marginLeft: 6 }}>Save locations</button>
-          </form>
-        </section>
-
-        {/* Users */}
-        <section style={card}>
-          <h3 style={h3}>Users</h3>
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-              <thead>
-                <tr style={{ textAlign: "left", color: "var(--mu)", fontSize: 11, textTransform: "uppercase", letterSpacing: ".04em" }}>
-                  <th style={th}>Name</th><th style={th}>Email</th><th style={th}>Role</th><th style={th}>Locations</th><th style={{ ...th, textAlign: "right" }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u) => (
-                  <UserRow
-                    key={u.id}
-                    user={u}
-                    you={u.id === viewer.id}
-                    canEdit={u.role !== "admin"}
-                    canDelete={canDeleteUser(viewer, u)}
-                    locations={LOCATIONS}
-                  />
+      <main style={{ maxWidth: 1200, margin: "0 auto", padding: "22px 22px" }}>
+        <AdminTabs tabs={[
+          { id: "locations", label: "Locations", panel: (
+            <section style={card}>
+              <h3 style={h3}>Store locations</h3>
+              <p style={{ fontSize: 12, color: "var(--mu)", margin: "0 0 14px" }}>Checked = open. Unchecked stores are treated as closed and excluded from all dashboard data for everyone.</p>
+              <form action={setOpenLocationsAction} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                {LOCATIONS.map((l) => (
+                  <label key={l} style={chk}>
+                    <input type="checkbox" name="open" value={l} defaultChecked={open.includes(l)} /> {l}
+                  </label>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <AddUserForm locations={LOCATIONS} />
-
-        <GroupingEditor
-          title="Channels"
-          note="Map raw Toast menus and dining options into channels + sub-channels. Same channel on multiple rows merges them (e.g. both in-house menus → In-House). Blank = use the built-in default."
-          sections={[
-            { key: "channelByMenu", label: "Menus", values: dims.menus },
-            { key: "channelByDining", label: "Dining options", values: dims.dining },
-          ]}
-          initial={chInit}
-          aLabel="Channel"
-          bLabel="Sub-channel"
-          suggestions={CHAN_SUGGEST}
-          action={saveChannelsAction}
-        />
-
-        <GroupingEditor
-          title="Categories"
-          note="Map Toast menu groups into categories + sub-categories. Blank = use the built-in default."
-          sections={[{ key: "categoryByGroup", label: "Menu groups", values: dims.groups }]}
-          initial={catInit}
-          aLabel="Category"
-          bLabel="Sub-category"
-          suggestions={CAT_SUGGEST}
-          action={saveCategoriesAction}
-        />
+                <button style={{ ...saveBtn, marginLeft: 6 }}>Save locations</button>
+              </form>
+            </section>
+          ) },
+          { id: "users", label: "Users", panel: (
+            <>
+              <section style={card}>
+                <h3 style={h3}>Users</h3>
+                <div style={{ overflowX: "auto" }}>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                    <thead>
+                      <tr style={{ textAlign: "left", color: "var(--mu)", fontSize: 11, textTransform: "uppercase", letterSpacing: ".04em" }}>
+                        <th style={th}>Name</th><th style={th}>Email</th><th style={th}>Role</th><th style={th}>Locations</th><th style={{ ...th, textAlign: "right" }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {users.map((u) => (
+                        <UserRow key={u.id} user={u} you={u.id === viewer.id} canEdit={u.role !== "admin"} canDelete={canDeleteUser(viewer, u)} locations={LOCATIONS} />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+              <AddUserForm locations={LOCATIONS} />
+            </>
+          ) },
+          { id: "grouping", label: "Grouping", panel: (
+            <>
+              <GroupingEditor
+                title="Channels"
+                note="Each row shows the channel it currently maps to — your saved mapping, or the built-in default the dashboard is built with. Edit any value and Save to update; clear a field to fall back to the built-in default. The same channel on multiple rows merges them (e.g. both in-house menus → In-House)."
+                sections={[{ key: "channelByMenu", label: "Menus", values: dims.menus }, { key: "channelByDining", label: "Dining options", values: dims.dining }]}
+                initial={chInit} aLabel="Channel" suggestions={CHAN_SUGGEST} action={saveChannelsAction}
+              />
+              <GroupingEditor
+                title="Categories"
+                note="Each row shows the category it currently maps to — your saved mapping, or the built-in default. Edit any value and Save to update; clear a field to fall back to the built-in default."
+                sections={[{ key: "categoryByGroup", label: "Menu groups", values: dims.groups }]}
+                initial={catInit} aLabel="Category" suggestions={CAT_SUGGEST} action={saveCategoriesAction}
+              />
+            </>
+          ) },
+          { id: "budget", label: "Budget", panel: (
+            <BudgetEditor budget={budget} locations={budgetLocations} action={saveBudgetAction} />
+          ) },
+        ]} />
       </main>
     </div>
   );

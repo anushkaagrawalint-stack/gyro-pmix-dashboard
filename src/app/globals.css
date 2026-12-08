@@ -393,3 +393,17 @@ tr.lr td:first-child{padding-left:74px;background:var(--s2)!important}
  .tscroll tfoot td{font-size:10px;padding:6px 7px}
  .srch{max-width:130px}
 }
+
+/* item-mix header info marker (hover shows the column definition tooltip) */
+.imx thead th{cursor:default}
+.imx thead th[data-tip]{cursor:help}
+.hdr-i{font-size:9px;color:var(--mu);opacity:.75;font-weight:400}
+.imx thead th[data-tip]:hover .hdr-i{color:var(--accent);opacity:1}
+
+/* KPI vs-previous / vs-last-year delta badges */
+.kcmp{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:6px}
+.kd{font-size:10px;font-weight:700;white-space:nowrap;line-height:1.2}
+.kd.up{color:#10b981}
+.kd.dn{color:#ef4444}
+.kd.neu{color:var(--mu)}
+.kd .kdl{font-weight:600;color:var(--mu);font-size:9px}

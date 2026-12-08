@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { requireRole } from "@/lib/auth";
 import { canDeleteUser } from "@/lib/auth";
 import { createUser, deleteUser, setManagerLocations, updateUser, listUsers, findById, type Role } from "@/lib/users";
-import { setOpenLocations, setGrouping } from "@/lib/settings";
+import { setOpenLocations, setGrouping, setBudgetSlice, type BudgetColMap } from "@/lib/settings";
+import { defaultForSection } from "@/lib/groupingDefaults";
 import { LOCATIONS } from "@/lib/locations";
 
 export type ActionState = { error?: string; ok?: string } | undefined;
@@ -81,11 +82,18 @@ type EditRows = Record<string, Record<string, { a: string; b: string }>>;
 function parseRows(formData: FormData): EditRows {
   try { return JSON.parse(String(formData.get("data") ?? "{}")) as EditRows; } catch { return {}; }
 }
-function buildMap(rows: Record<string, { a: string; b: string }> | undefined, aKey: "channel" | "category") {
+// Store only real deviations from the built-in default. Inputs are pre-filled with the current
+// effective mapping (default where not customised), so without this a save would freeze every
+// default as an explicit override; skipping default-equal rows keeps the config lean and lets
+// future default changes still apply where the owner hasn't customised.
+function buildMap(sectionKey: string, rows: Record<string, { a: string; b: string }> | undefined, aKey: "channel" | "category") {
   const out: Record<string, { sub: string } & Record<string, string>> = {};
   for (const [value, e] of Object.entries(rows ?? {})) {
     const a = (e.a ?? "").trim();
-    if (a) out[value] = { [aKey]: a, sub: (e.b ?? "").trim() } as never;
+    const sub = (e.b ?? "").trim();
+    if (!a) continue; // cleared → fall back to the built-in default
+    if (a === defaultForSection(sectionKey, value) && !sub) continue; // unchanged from default → don't store
+    out[value] = { [aKey]: a, sub } as never;
   }
   return out;
 }
@@ -94,8 +102,8 @@ export async function saveChannelsAction(_prev: ActionState, formData: FormData)
   await requireRole(["admin", "owner"]);
   const rows = parseRows(formData);
   await setGrouping({
-    channelByMenu: buildMap(rows.channelByMenu, "channel") as never,
-    channelByDining: buildMap(rows.channelByDining, "channel") as never,
+    channelByMenu: buildMap("channelByMenu", rows.channelByMenu, "channel") as never,
+    channelByDining: buildMap("channelByDining", rows.channelByDining, "channel") as never,
   });
   revalidatePath("/admin");
   revalidatePath("/");
@@ -105,10 +113,28 @@ export async function saveChannelsAction(_prev: ActionState, formData: FormData)
 export async function saveCategoriesAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   await requireRole(["admin", "owner"]);
   const rows = parseRows(formData);
-  await setGrouping({ categoryByGroup: buildMap(rows.categoryByGroup, "category") as never });
+  await setGrouping({ categoryByGroup: buildMap("categoryByGroup", rows.categoryByGroup, "category") as never });
   revalidatePath("/admin");
   revalidatePath("/");
   return { ok: "Category mapping saved." };
+}
+
+export async function saveBudgetAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await requireRole(["admin", "owner"]);
+  const mode = String(formData.get("mode") ?? "") as "fiscal" | "monthly";
+  const year = String(formData.get("year") ?? "");
+  if (mode !== "fiscal" && mode !== "monthly") return { error: "Pick Fiscal or Monthly." };
+  if (!/^\d{4}$/.test(year)) return { error: "Pick a year." };
+  let cols: BudgetColMap = {};
+  try { cols = JSON.parse(String(formData.get("data") ?? "{}")) as BudgetColMap; } catch { return { error: "Could not read the budget grid." }; }
+  try {
+    await setBudgetSlice(mode, year, cols);
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Could not save the budget." };
+  }
+  revalidatePath("/admin");
+  revalidatePath("/");
+  return { ok: `Budget confirmed — ${mode === "fiscal" ? "Fiscal FY" : "Monthly "}${year}.` };
 }
 
 export async function setOpenLocationsAction(formData: FormData): Promise<void> {

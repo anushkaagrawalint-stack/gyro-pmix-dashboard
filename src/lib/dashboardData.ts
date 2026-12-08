@@ -111,7 +111,7 @@ export async function getDashboardData(startParam?: string | null, endParam?: st
        WHERE order_business_date BETWEEN $1 AND $2 AND NOT coalesce(is_order_voided,false) AND drv_hour_order_opened_at IS NOT NULL
        GROUP BY 1,2,3`, [s, e]),
     // ---- daily net sales over FULL history (NOT bounded to the selected window) — powers the vs-previous / vs-last-year comparison bars
-    pool.query(`SELECT to_char(business_date,'YYYY-MM-DD') d, store_location_id loc, sum(net_amount)::float8 net
+    pool.query(`SELECT to_char(business_date,'YYYY-MM-DD') d, store_location_id loc, sum(net_amount)::float8 net, sum(qty_sold)::float8 qty
         FROM output.agg_product_mix_daily
        WHERE business_date BETWEEN $1::date AND $2::date AND line_type IN ('menuItem','openItem')
        GROUP BY 1,2`, [dataMin, dataMax]),
@@ -136,7 +136,7 @@ export async function getDashboardData(startParam?: string | null, endParam?: st
     pays: pays.rows.map((r) => [r.d, r.loc, r.grp, r.src, r.kind, r.n, Math.round(r.a * 100) / 100, Math.round(r.t * 100) / 100, Math.round(r.fee * 100) / 100, Math.round(r.ref * 100) / 100]),
     att: { days: at.days.list, locs: at.locs.list, menus: at.menus.list, items: at.items.list, groups: at.groups.list, c, i, x, roles: ROLES },
     hours: hoursQ.rows.map((r: { d: string; hr: number; loc: string; net: number }) => [r.d, r.hr, r.loc, Math.round(r.net)]),
-    salesDaily: salesDailyRes.rows.map((r: { d: string; loc: string; net: number }) => [r.d, r.loc, Math.round(r.net * 100) / 100]),
+    salesDaily: salesDailyRes.rows.map((r: { d: string; loc: string; net: number; qty: number }) => [r.d, r.loc, Math.round(r.net * 100) / 100, Math.round(r.qty || 0)]),
     meta: { min: dataMin, max: dataMax, start, end, asOf: asOf.rows[0]?.t ?? null, fiscal },
   };
 }
