@@ -107,10 +107,8 @@ body{font-family:var(--fb);background:var(--bg);color:var(--ink);font-size:12px;
 .cc h3{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-bottom:10px}
 .cc-h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap}
 .cc-h h3{margin:0}
-/* overflow-x clipped (keeps the card tidy horizontally), overflow-y visible so a toolbar dropdown
-   (.drm) can open downward past a SHORT table instead of being cut off by the card. */
-.tw{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);overflow:clip visible;margin-bottom:10px}
-.tscroll{overflow:auto;max-height:calc(100vh - 330px);border-bottom-left-radius:var(--radius);border-bottom-right-radius:var(--radius)}
+.tw{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);overflow:clip;margin-bottom:10px}
+.tscroll{overflow:auto;max-height:calc(100vh - 330px)}
 .th2{padding:10px 14px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);flex-wrap:wrap;gap:8px}
 .th2 h3{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
 .th2 .tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -175,6 +173,8 @@ tfoot td:first-child{background:var(--as)}
 .hb.fill{flex:1;display:flex;flex-direction:column;justify-content:space-evenly}
 .me-seg{display:flex;flex-wrap:wrap;gap:4px;background:var(--s2);border-radius:12px;padding:5px;margin-bottom:12px}
 /*LT*/.lt-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:6px 2px 12px;flex-wrap:wrap}
+/* view selector (Channels/Locations level toggle) sticks right under the filterbar; --sbh is measured in render() */
+.view-bar{position:sticky;top:calc(var(--sbh,58px) - 1px);z-index:90;background:var(--bg);margin:0 2px 10px;padding:8px 2px}
 .lt-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:14px}
 .lt-card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px 18px;min-width:0}
 .lt-t{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;margin-bottom:8px}.lt-t i{width:4px;height:15px;border-radius:2px;display:inline-block}
@@ -349,11 +349,17 @@ tr.lr td:first-child{padding-left:74px;background:var(--s2)!important}
 .sub-blk{min-width:0}
 
 
-/* Item Mix: fixed layout so headers wrap and the table fits the width (no messy overflow) */
-.imx{table-layout:fixed}
+/* Item Mix: fixed layout, wider than the card so it scrolls horizontally; ITEM + MENU GROUP columns freeze */
+.imx{table-layout:fixed;min-width:1500px}
 .imx thead th{white-space:normal;line-height:1.2;vertical-align:bottom;font-size:9px;padding:8px 8px}
-.imx tbody td,.imx tfoot td{padding:8px 8px}
-.imx td.l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.imx tbody td,.imx tfoot td{padding:8px 8px;vertical-align:middle}
+.imx td.l{white-space:normal;overflow-wrap:anywhere;word-break:break-word;line-height:1.3}
+/* freeze the first two (label) columns; shadow sits only after MENU GROUP */
+.imx thead th:first-child,.imx tbody td:first-child,.imx tfoot td:first-child{box-shadow:none}
+.imx thead th:nth-child(2){position:sticky;left:220px;z-index:3;background:var(--s2);box-shadow:1px 0 0 0 var(--border);text-align:left}
+.imx tbody td:nth-child(2){position:sticky;left:220px;z-index:1;background:var(--card);box-shadow:1px 0 0 0 var(--border);text-align:left}
+.imx tfoot td:nth-child(2){position:sticky;left:220px;z-index:1;background:var(--as);box-shadow:1px 0 0 0 var(--border)}
+.imx tbody tr:hover td:nth-child(2){background:var(--s2)}
 
 /* Entree Mix: Overall (combined) card stands out from per-item cards */
 .emc-ovw{border:2px solid var(--ac)}
@@ -400,7 +406,8 @@ tr.lr td:first-child{padding-left:74px;background:var(--s2)!important}
 .imx thead th{cursor:default}
 .imx thead th[data-tip]{cursor:help}
 .hdr-i{font-size:9px;color:var(--mu);opacity:.75;font-weight:400}
-.imx thead th[data-tip]:hover .hdr-i{color:var(--accent);opacity:1}
+thead th[data-tip]{cursor:help}
+thead th[data-tip]:hover .hdr-i{color:var(--accent);opacity:1}
 
 /* KPI vs-previous / vs-last-year delta badges */
 .kcmp{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:6px}

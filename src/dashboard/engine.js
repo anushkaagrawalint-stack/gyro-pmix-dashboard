@@ -47,30 +47,36 @@ var EMB_ATT=payload.att;
 var EMB_HOURS=payload.hours||[]; /* [isoDate, hour(0-23), location, net] — order-level net by hour, for the Daily time-of-day chart */
 var SALESDAILY=(payload.salesDaily||[]).map(function(r){return {d:r[0],loc:r[1],net:r[2],qty:r[3]||0};}); /* [date, location, net, qty] over FULL history — for vs-previous / vs-last-year comparisons */
 var SD_HASQTY=SALESDAILY.some(function(r){return r.qty;}); /* older payloads carry no daily qty */
-/* Modifier data is heavy (~25MB) and only the modifier views need it, so it is lazy-loaded from /api/mods on first open. */
+/* Modifier data is heavy (the full fiscal year is ~725k rows / ~25MB / ~15s), and only the modifier views need it,
+   so it is lazy-loaded from /api/mods — and ONLY for the currently-viewed date window (one period is ~1/12 the size).
+   Loaded data is reused while it still spans the viewed range; changing to an uncovered range triggers a fresh fetch. */
 var MODS_STATE=(payload.mods&&payload.mods.rows&&payload.mods.rows.length)?'loaded':'none'; /* none | loading | loaded | error */
+var MODS_WIN=(MODS_STATE==='loaded')?{start:'0000-01-01',end:'9999-12-31'}:null; /* date window the loaded modifier data covers */
+function modsCover(){return !!(MODS_WIN&&MODS_WIN.start<=S.dr.start&&MODS_WIN.end>=S.dr.end);}
+function loadMods(ws,we,bg){
+ MODS_STATE='loading';MODS_WIN={start:ws,end:we};
+ fetch('/api/mods?start='+encodeURIComponent(ws)+'&end='+encodeURIComponent(we)).then(function(r){return r.json();}).then(function(j){
+  if(!MODS_WIN||MODS_WIN.start!==ws||MODS_WIN.end!==we)return; /* a newer window was requested — ignore this stale response */
+  if(j&&j.mods){DATA.mods=decodeMods(j.mods);computeAnchors();MODS_STATE='loaded';}else{MODS_STATE='error';}
+  if(!bg||modsOnScreen())render();
+ }).catch(function(){if(MODS_WIN&&MODS_WIN.start===ws&&MODS_WIN.end===we){MODS_STATE='error';if(!bg||modsOnScreen())render();}});
+}
 function ensureMods(){
- if(MODS_STATE==='loaded')return true;
- if(MODS_STATE==='loading')return false;
- MODS_STATE='loading';var m=payload.meta;
- fetch('/api/mods?start='+encodeURIComponent(m.start)+'&end='+encodeURIComponent(m.end)).then(function(r){return r.json();}).then(function(j){
-  if(j&&j.mods){DATA.mods=decodeMods(j.mods);computeAnchors();MODS_STATE='loaded';}else{MODS_STATE='error';}render();
- }).catch(function(){MODS_STATE='error';render();});
+ if(MODS_STATE==='loaded'&&modsCover())return true;
+ if(MODS_STATE==='loading'&&modsCover())return false; /* a load that will cover the viewed range is already in flight */
+ loadMods(S.dr.start,S.dr.end,false);
  return false;
 }
 /* is the tab currently on screen one that actually needs the modifier data? */
 function modsOnScreen(){var lcl=T('lcLevel','item');return S.tab==='itemmix'||S.tab==='chanmenu'||(S.tab==='loccompare'&&(lcl==='item'||lcl==='modifier'));}
-/* quietly warm the heavy modifier dataset in the background after the dashboard loads, so the
+/* quietly warm the modifier data for the current window in the background after the dashboard loads, so the
    modifier tabs open instantly. Only re-renders if the user is already waiting on a modifier view. */
 function prefetchMods(){
- if(MODS_STATE!=='none')return;
- MODS_STATE='loading';var m=payload.meta;
- fetch('/api/mods?start='+encodeURIComponent(m.start)+'&end='+encodeURIComponent(m.end)).then(function(r){return r.json();}).then(function(j){
-  if(j&&j.mods){DATA.mods=decodeMods(j.mods);computeAnchors();MODS_STATE='loaded';}else{MODS_STATE='error';}
-  if(modsOnScreen())render();
- }).catch(function(){MODS_STATE='error';if(modsOnScreen())render();});
+ if(MODS_STATE==='loading')return;
+ if(MODS_STATE==='loaded'&&modsCover())return;
+ loadMods(S.dr.start,S.dr.end,true);
 }
-function modsLoading(){return MODS_STATE==='error'?'<div class="cc" style="text-align:center;padding:46px 20px"><div class="ks" style="font-size:13px;margin-bottom:10px">Could not load modifier data.</div><button class="btn" data-a="modsretry">Retry</button></div>':'<div class="cc" style="text-align:center;padding:46px 20px"><svg width="26" height="26" viewBox="0 0 24 24" style="display:block;margin:0 auto 12px"><circle cx="12" cy="12" r="9" fill="none" stroke="var(--s2)" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" fill="none" stroke="#7c3aed" stroke-width="3" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.8s" repeatCount="indefinite"/></path></svg><div class="ks" style="font-size:13px">Loading modifier data…</div><div class="ks" style="font-size:11px;margin-top:3px">one-time for this date range · ~15–20s</div></div>';}
+function modsLoading(){return MODS_STATE==='error'?'<div class="cc" style="text-align:center;padding:46px 20px"><div class="ks" style="font-size:13px;margin-bottom:10px">Could not load modifier data.</div><button class="btn" data-a="modsretry">Retry</button></div>':'<div class="cc" style="text-align:center;padding:46px 20px"><svg width="26" height="26" viewBox="0 0 24 24" style="display:block;margin:0 auto 12px"><circle cx="12" cy="12" r="9" fill="none" stroke="var(--s2)" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" fill="none" stroke="#7c3aed" stroke-width="3" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.8s" repeatCount="indefinite"/></path></svg><div class="ks" style="font-size:13px">Loading modifier data…</div><div class="ks" style="font-size:11px;margin-top:3px">for the selected date range</div></div>';}
 /* Weekly net sales by location (supplied by Harsh; weeks = Sep 1–7, 8–14, 15–21, 22–30). Sums tie to the item-sheet net per location (Pearland: −$0.20). */
 var EMB_WEEKLY=null; /* weekly figures are computed from the daily item data (weeklyFromItems) */
 var PERIOD={start:payload.meta.start,end:payload.meta.end,label:payload.meta.start?dtext(payload.meta.start,payload.meta.end):''}; /* loaded date window */ /* item-report period (confirmed by Harsh); item sheets themselves carry no dates */
@@ -85,7 +91,15 @@ function decodeAtt(o){setRoles(o.roles);return {roles:o.roles,
  c:o.c.map(function(r){return {d:o.days[r[0]],loc:o.locs[r[1]],menu:o.menus[r[2]],n:r[3],dr:r[4],sd:r[5],sw:r[6],any:r[7],na:r[8]||0};}),
  i:o.i.map(function(r){return {d:o.days[r[0]],loc:o.locs[r[1]],menu:o.menus[r[2]],item:o.items[r[3]],grp:o.groups[r[4]],n:r[5],dr:r[6],sd:r[7],sw:r[8],any:r[9],na:r[10]||0};}),
  x:(o.x||[]).map(function(r){return {d:o.days[r[0]],loc:o.locs[r[1]],menu:o.menus[r[2]],item:o.items[r[3]],grp:o.groups[r[4]],cat:r[5],checks:r[6]};})};}
-function decodePays(o){return o.map(function(r){return {d:r[0],loc:r[1],grp:r[2],src:r[3],kind:r[4],n:r[5],a:r[6],t:r[7],fee:r[8],ref:r[9]};});}
+function decodePays(o){return o.map(function(r){return {d:r[0],loc:r[1],grp:r[2],src:r[3],kind:r[4],n:r[5],a:r[6],t:r[7],fee:r[8],ref:r[9],st:r[10],pd:r[11]};});}
+/* Payment-status filter: refunds (kind 1) and status-less rows (CSV uploads) always pass; empty S.payStatus = all; else membership. */
+function payStatusOk(r){return r.kind===1||!r.st||!S.payStatus||!S.payStatus.length||S.payStatus.indexOf(r.st)>=0;}
+/* Window date for the Payout view: a payment counts in the period it SETTLED (paid_business_date, pd), matching
+   Toast's payout — so a Nov sale paid out in Oct lands in Oct, not Nov. Refunds use their processed day (d); so do
+   rows with no pd (CSV uploads / unsettled), which fall back to sale day. */
+function payWin(r){return r.kind===1?r.d:(r.pd||r.d);}
+/* Distinct payment statuses present in the current date/location window, ordered settled-first (for the Payment tab's Status dropdown). */
+function payStatusUniverse(){var d=S.dr,ORDER=['CAPTURED','AUTHORIZED','VOIDED','DENIED','ERROR','OPEN'],seen={};DATA.pays.forEach(function(r){if(r.kind!==0||!r.st)return;if(r.d<d.start||r.d>d.end)return;if(S.loc.length&&S.loc.indexOf(r.loc)<0)return;seen[r.st]=1;});var a=Object.keys(seen);a.sort(function(x,y){var ix=ORDER.indexOf(x),iy=ORDER.indexOf(y);return (ix<0?99:ix)-(iy<0?99:iy)||x.localeCompare(y);});return a;}
 function decodeMods(o){return o.rows.map(function(r){var g=o.groups[r[4]];return {d:o.dates[r[0]],loc:o.locs[r[1]],dn:canonDn(o.dining[r[2]]),p:o.parents[r[3]],g:g,gn:normG(g),m:o.mods[r[5]],q:r[6],rev:r[7],menu:(o.menus||[])[r[8]]||''};});}
 /* Toast location names (as in the Toast modifier exports); item-sheet tab names are mapped onto them */
 function canonLoc(n){var k=String(n).toLowerCase().replace(/[^a-z0-9]/g,'');var M={fronden:'Fondren',fondren:'Fondren',springklein:'Spring - Klein',sugarland:'Sugar Land',missouricity:'Missouri City'};return M[k]||String(n).trim();}
@@ -250,8 +264,13 @@ function getItemsRange(F,start,end){return DATA.items.filter(function(r){return 
 /* previous-period and last-year windows for the current range, each flagged 'ok' only when the data actually covers it */
 function cmpWindows(){var dr=S.dr,len=diffDays(dr.start,dr.end)+1,ps=addDays(dr.start,-len),pe=addDays(dr.end,-len),ls=addYears(dr.start,-1),le=addYears(dr.end,-1);return {pStart:ps,pEnd:pe,pOk:!META.min||ps>=META.min,lStart:ls,lEnd:le,lOk:!META.min||ls>=META.min};}
 function getAtt(kind,F){var d=S.dr;return DATA.att[kind].filter(function(r){return r.d>=d.start&&r.d<=d.end&&(!F.loc.length||F.loc.indexOf(r.loc)>=0)&&(!F.ch.length||F.ch.indexOf(r.menu)>=0);});}
-function getPays(){var d=S.dr;return DATA.pays.filter(function(r){return r.d>=d.start&&r.d<=d.end&&(!S.loc.length||S.loc.indexOf(r.loc)>=0);});}
+function getPays(){var d=S.dr;return DATA.pays.filter(function(r){var wd=payWin(r);return wd>=d.start&&wd<=d.end&&(!S.loc.length||S.loc.indexOf(r.loc)>=0)&&payStatusOk(r);});}
 function getMods(){var d=S.dr;return DATA.mods.filter(function(r){return r.d>=d.start&&r.d<=d.end&&(!S.dn.length||S.dn.indexOf(r.dn)>=0)&&(!S.loc.length||S.loc.indexOf(r.loc)>=0);});}
+/* Free-text "special request" notes customers type at the POS come through as modifiers with no option group and
+   run long (every real menu modifier name is ≤40 chars; these are 40–260). One such note stretches the modifier
+   table off-screen, so the modifier-by-channel / by-location views exclude them. (Entree Mix keeps its own special-
+   request toggle and is unaffected.) */
+function isModNote(r){return String(r.m||'').length>40;}
 /* ── modifier parents ↔ item sheets ── */
 function pkey(s){return String(s).toLowerCase().replace(/bogo/g,'').replace(/bowls/g,'bowl').replace(/[^a-z0-9]/g,'');}
 function computeAnchors(){
@@ -343,6 +362,18 @@ function donut(parts,fv,drill){
  return '<div class="donut"><div class="dsv"><svg viewBox="0 0 200 200">'+segs+'</svg></div><div class="lgs">'+
   parts.map(function(p){return '<div class="lg" data-tip="'+tip(p)+'"'+dr(p)+'><span class="sw" style="background:'+p.c+'"></span><span class="ln" style="color:'+p.c+'">'+esc(p.l)+'</span></div>';}).join('')+'</div></div>';
 }
+/* pie: filled wedges — a donut with no hole (path radius 40 + stroke-width 80 fills a disk of radius 80). Same slice/tooltip/legend contract as donut(). */
+function pie(parts,fv,drill){
+ var drawn=(parts||[]).filter(function(p){return p&&p.v>0;}),hidden=(parts||[]).filter(function(p){return p&&p.v<=0;});
+ var tot=sum(drawn,function(p){return p.v;});if(!tot)return empty('No data');
+ var Rr=40,C=2*Math.PI*Rr,off=0,segs='',gap=(drawn.length>1)?3:0,tip=function(p){return esc(p.l+'||'+fv(p.v)+'||'+(p.v>0?fP(p.v/tot)+' of total':'excluded from pie'));};
+ var dr=function(p){return drill?' data-a="drill" data-c="'+drill+'" data-k="'+esc(p.l)+'" style="cursor:pointer"':'';};
+ /* each wedge is drawn a touch short (len − gap) so the card background shows through as a thin white separator between slices */
+ drawn.forEach(function(p){var len=Math.max(0,Math.min(C,p.v/tot*C)),dl=Math.max(.6,len-gap);segs+='<circle r="'+Rr+'" cx="100" cy="100" fill="none" stroke="'+p.c+'" stroke-width="80" stroke-dasharray="'+dl.toFixed(2)+' '+(C-dl).toFixed(2)+'" stroke-dashoffset="'+(-off).toFixed(2)+'" transform="rotate(-90 100 100)" data-tip="'+tip(p)+'"'+dr(p)+'></circle>';off+=len;});
+ parts=drawn.concat(hidden);
+ return '<div class="donut"><div class="dsv"><svg viewBox="0 0 200 200">'+segs+'</svg></div><div class="lgs">'+
+  parts.map(function(p){return '<div class="lg" data-tip="'+tip(p)+'"'+dr(p)+'><span class="sw" style="background:'+p.c+'"></span><span class="ln" style="color:'+p.c+'">'+esc(p.l)+'</span></div>';}).join('')+'</div></div>';
+}
 /* a donut that drills in place (only this chart changes): click a category/channel slice to see its
    breakdown; a Back button returns. id = the chart's own key in S.drill. kind = 'cat' | 'chan'. */
 function drillDonut(id,rows,kind){
@@ -414,7 +445,7 @@ function tbl(id,title,cols,rows,o){
  if(q&&o.sfn)data=data.filter(function(r){return o.sfn(r).toLowerCase().indexOf(q)>=0;});
  if(st){var c=cols.filter(function(c){return c.k===st.k;})[0];if(c){var vf=c.v||function(r){return r[c.k];};data.sort(function(a,b){var x=vf(a),y=vf(b),r;if(typeof x==='string'||typeof y==='string')r=String(x==null?'':x).localeCompare(String(y==null?'':y));else r=(x==null?-1e18:x)-(y==null?-1e18:y);return st.d==='asc'?r:-r;});}}
  var max=o.max||250,shown=data.slice(0,max);
- var head=cols.map(function(c){return '<th data-a="sort" data-t="'+id+'" data-k="'+c.k+'" data-s="'+(c.a==='l'?'asc':'desc')+'" class="'+(c.a==='l'?'l':'')+'" title="'+esc(c.t||'')+'" style="'+(c.w?'min-width:'+c.w+'px':'')+'">'+c.l+(st&&st.k===c.k?(st.d==='asc'?' ▲':' ▼'):'')+'</th>';}).join('');
+ var head=cols.map(function(c){var info=c.i?' data-tip="'+esc(String(c.l).replace(/<[^>]*>/g,'')+'||'+c.i)+'"':'';return '<th data-a="sort" data-t="'+id+'" data-k="'+c.k+'" data-s="'+(c.a==='l'?'asc':'desc')+'" class="'+(c.a==='l'?'l':'')+'"'+info+' title="'+esc(c.t||'')+'" style="'+(c.w?'min-width:'+c.w+'px':'')+'">'+c.l+(c.i?' <span class="hdr-i">ⓘ</span>':'')+(st&&st.k===c.k?(st.d==='asc'?' ▲':' ▼'):'')+'</th>';}).join('');
  var body=shown.map(function(r){return '<tr>'+cols.map(function(c){return '<td class="'+(c.a==='l'?'l':'')+'">'+(c.f?c.f(r):esc(r[c.k]))+'</td>';}).join('')+'</tr>';}).join('');
  var tools=(o.sfn?'<input class="srch" id="q_'+id+'" data-a="q" data-t="'+id+'" placeholder="Search…" value="'+esc(S.q[id]||'')+'">':'')+(o.extra||'');
  return '<div class="tw"><div class="th2"><h3>'+title+'</h3><div class="tools">'+tools+'</div></div><div class="tscroll"><table'+(o.fit?' style="width:auto"':'')+'><thead><tr>'+head+'</tr></thead><tbody>'+(body||'<tr><td colspan="'+cols.length+'" class="l" style="color:var(--muted);padding:20px">No rows match.</td></tr>')+'</tbody>'+(o.foot?'<tfoot><tr>'+o.foot+'</tr></tfoot>':'')+'</table></div>'+(data.length>max?'<div class="ks" style="padding:8px 14px">Showing top '+max+' of '+fN(data.length)+' rows'+(o.csv?' — use Download CSV for the full set':'')+'.</div>':'')+'</div>';
@@ -644,7 +675,7 @@ function vItemMix(){
  var viewTgl=tgl('imView',[['hier','Hierarchy'],['flat','Flat (by item)']],view);
  var expCol=view==='flat'?'':'<button class="btn" data-a="expall">Expand all</button><button class="btn" data-a="colall">Collapse all</button>';
  var tools=viewTgl+hierDd+'<input class="srch" id="q_itemmix" data-a="q" data-t="itemmix" placeholder="Search items…" value="'+esc(S.q.itemmix||'')+'">'+grpSel+cogsBtn+expCol+'<span class="ks" style="margin:0">'+fN(nKeys.size)+' items · '+fN(nRows)+' rows</span><button class="btn" data-a="csv" data-t="itemmix">Export CSV</button>';
- return note(view==='flat'?'<b>Flat view</b> — one row per item, summed across every channel and menu (matches Toast Product Mix → <b>Items</b> sheet). Switch to <b>Hierarchy</b> for the Channel → Menu → Menu group breakdown (Toast → All levels). Click an item to see its modifiers.':'Hierarchy: <b>Channel</b> → Toast <b>Menu</b> → <b>Menu group</b> → item → <b>modifiers</b> (matches Toast Product Mix → <b>All levels</b>). Switch to <b>Flat</b> for one total row per item (Toast → Items). Click a header to collapse it; click an item to see its modifiers.')+'<div class="tw"><div class="th2"><h3>Item mix</h3><div class="tools">'+tools+'</div></div><div class="tscroll" style="max-height:calc(100vh - 188px)"><table class="imx"><colgroup><col style="width:15%"><col style="width:9%"><col style="width:5%"><col style="width:6%"><col style="width:6%"><col style="width:7%"><col style="width:7%"><col style="width:6%"><col style="width:7%"><col style="width:5%"><col style="width:7%"><col style="width:6%"><col style="width:5%"><col style="width:5%"><col style="width:4%"></colgroup><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody><tfoot><tr>'+foot+'</tr></tfoot></table></div></div>';
+ return note(view==='flat'?'<b>Flat view</b> — one row per item, summed across every channel and menu (matches Toast Product Mix → <b>Items</b> sheet). Switch to <b>Hierarchy</b> for the Channel → Menu → Menu group breakdown (Toast → All levels). Click an item to see its modifiers.':'Hierarchy: <b>Channel</b> → Toast <b>Menu</b> → <b>Menu group</b> → item → <b>modifiers</b> (matches Toast Product Mix → <b>All levels</b>). Switch to <b>Flat</b> for one total row per item (Toast → Items). Click a header to collapse it; click an item to see its modifiers.')+'<div class="tw"><div class="th2"><h3>Item mix</h3><div class="tools">'+tools+'</div></div><div class="tscroll" style="max-height:calc(100vh - 188px)"><table class="imx"><colgroup><col style="width:220px"><col style="width:150px"><col><col><col><col><col><col><col><col><col><col><col><col><col></colgroup><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody><tfoot><tr>'+foot+'</tr></tfoot></table></div></div>';
 }
 
 
@@ -670,30 +701,26 @@ function topDimByLoc(rows,locs,dim){
 
 function vLoc(){
  var level=T('lcLevel','item');
- var lvlHead='<div class="lt-head" style="margin:0 2px 12px"><div style="display:flex;align-items:center;gap:12px"><h3 style="font-size:14px;font-weight:700;text-transform:none;letter-spacing:0">Locations</h3>'+tgl('lcLevel',[['item','Items'],['cat','Category'],['grp','Menu group'],['modifier','Modifiers']],level)+'</div></div>';
+ var lvlHead='<div class="lt-head view-bar"><div style="display:flex;align-items:center;gap:12px"><h3 style="font-size:14px;font-weight:700;text-transform:none;letter-spacing:0">Locations</h3>'+tgl('lcLevel',[['item','Items'],['cat','Category'],['grp','Menu group'],['modifier','Modifiers']],level)+'</div></div>';
  if(level==='modifier')return vLocMods(lvlHead);
  var dim=DIM_RC[level]||DIM_RC.item;
  var F=eff('loccompare'),rows=getItems(F);if(!rows.length)return lvlHead+empty('No items match the selected filters.');
- /* Items view: local Category / Menu group / Modifier-type filters + an item→modifier-type map */
- if(!S.lcCatSel)S.lcCatSel=[];if(!S.lcGrpSel)S.lcGrpSel=[];if(!S.lcTypeSel)S.lcTypeSel=[];
+ /* Items view: local Category / Menu group filters (scoped to the comparison table). Modifier-type filtering lives in the Modifiers view. */
+ if(!S.lcCatSel)S.lcCatSel=[];if(!S.lcGrpSel)S.lcGrpSel=[];
  var allCats=CATG_ORDER.filter(function(c){return rows.some(function(r){return grpCat(r.grp)===c;});});
  var allGrps=Array.from(new Set(rows.map(function(r){return r.grp;}))).sort();
- var modTypesByItem=new Map(),allTypes=new Set();
- var localFilter=level==='item'&&(S.lcCatSel.length>0||S.lcGrpSel.length>0||S.lcTypeSel.length>0);
- var fRows=rows;
+ var fRows=rows;/* tab-wide set — cards, by-location chart, Category-mix table, location summary and top items all use the UNFILTERED rows */
+ var cmpRows=rows;/* only the dimension comparison table honours the local Category / Menu-group filter (scoped to that one table) */
  if(level==='item'){
-  if(MODS_STATE==='none')ensureMods();/* warm modifier data in the background; the Modifier-types column fills in once it loads */
-  DATA.mods.forEach(function(r){if(r.d<S.dr.start||r.d>S.dr.end)return;if(S.loc.length&&S.loc.indexOf(r.loc)<0)return;if(!r.gn||r.gn==='(No option group)')return;var s=modTypesByItem.get(r.p);if(!s){s=new Set();modTypesByItem.set(r.p,s);}s.add(r.gn);allTypes.add(r.gn);});
-  if(S.lcCatSel.length)fRows=fRows.filter(function(r){return S.lcCatSel.indexOf(grpCat(r.grp))>=0;});
-  if(S.lcGrpSel.length)fRows=fRows.filter(function(r){return S.lcGrpSel.indexOf(r.grp)>=0;});
-  if(S.lcTypeSel.length)fRows=fRows.filter(function(r){var s=modTypesByItem.get(r.item);return !!s&&S.lcTypeSel.some(function(t){return s.has(t);});});
-  if(!fRows.length)return lvlHead+empty('No items match the selected filters.');
+  if(S.lcCatSel.length)cmpRows=cmpRows.filter(function(r){return S.lcCatSel.indexOf(grpCat(r.grp))>=0;});
+  if(S.lcGrpSel.length)cmpRows=cmpRows.filter(function(r){return S.lcGrpSel.indexOf(r.grp)>=0;});
  }
+ if(level==='grp'&&S.lcGrpSel.length)cmpRows=cmpRows.filter(function(r){return S.lcGrpSel.indexOf(r.grp)>=0;});/* Menu-group level: group picker scopes the comparison table */
  var metric=T('lcMetric','rev'),val=function(a){return metric==='rev'?sum(a,function(r){return r.n;}):sum(a,function(r){return r.q;});},fv=metric==='rev'?f$:fN;
  var locs=META.locs.filter(function(l){return fRows.some(function(r){return r.loc===l;});}),byL=group(fRows,function(r){return r.loc;}),tn=sum(fRows,function(r){return r.n;});
- var W=cmpWindows(),byLnet=function(s,e){var m={};getItemsRange(F,s,e).forEach(function(r){m[r.loc]=(m[r.loc]||0)+r.n;});return m;},pNet=(!localFilter&&W.pOk)?byLnet(W.pStart,W.pEnd):null,lNet=(!localFilter&&W.lOk)?byLnet(W.lStart,W.lEnd):null;
+ var W=cmpWindows(),byLnet=function(s,e){var m={};getItemsRange(F,s,e).forEach(function(r){m[r.loc]=(m[r.loc]||0)+r.n;});return m;},pNet=W.pOk?byLnet(W.pStart,W.pEnd):null,lNet=W.lOk?byLnet(W.lStart,W.lEnd):null;
  var cards='<div class="loc-grid">'+locs.map(function(l){var a=byL.get(l),n=sum(a,function(r){return r.n;}),q=sum(a,function(r){return r.q;});return '<div class="kc" style="border-left-color:'+locShade(l)+'"><div class="kl" style="color:'+locShade(l)+'">'+esc(l)+'</div><div class="kv" style="font-size:19px">'+f$(n)+'</div><div class="ks">'+fN(q)+' items · '+fP(tn?n/tn:0,0)+' of total</div>'+dBadge2(n,pNet&&pNet[l],lNet&&lNet[l])+'</div>';}).join('')+'</div>';
- var chart,lcDrill=(S.drill&&S.drill.lcloc)||null,cmpOk=SALESDAILY.length&&!localFilter&&!lcDrill&&(metric==='rev'||(metric==='qty'&&SD_HASQTY));
+ var chart,lcDrill=(S.drill&&S.drill.lcloc)||null,cmpOk=SALESDAILY.length&&!lcDrill&&(metric==='rev'||(metric==='qty'&&SD_HASQTY));
  if(lcDrill){var lr0=fRows.filter(function(r){return r.loc===lcDrill;}),byC2=Array.from(group(lr0,function(r){return grpCat(r.grp);})).map(function(e){return {l:e[0],v:val(e[1])};}).filter(function(x){return x.v>0;}).sort(function(a,b){return b.v-a.v;});chart='<div class="cc"><div class="cc-h"><h3>'+esc(lcDrill)+' · '+(metric==='rev'?'net revenue':'items')+' by category</h3><button class="btn-sel" data-a="drillback" data-k="lcloc">← Back</button></div>'+columns(byC2,fv,{w:1280,h:230})+'</div>';}
  else if(cmpOk){
   var lcLen=diffDays(S.dr.start,S.dr.end)+1,byF=metric==='qty'?qtyByLoc:netByLoc,mlabel=metric==='qty'?'Items sold':'Net revenue';
@@ -702,16 +729,17 @@ function vLoc(){
   var lcLeg=trendLeg({'This':mlabel+': '+fv(sum(locs,function(l){return thL[l]||0;})),'Previous':mlabel+': '+fv(sum(locs,function(l){return pvL[l]||0;})),'Last year':mlabel+': '+fv(sum(locs,function(l){return lyL[l]||0;}))});
   chart='<div class="cc"><div class="cc-h"><h3>'+mlabel+' by location · vs previous &amp; last year</h3>'+tgl('lcMetric',[['rev','Revenue'],['qty','Qty']],metric)+'</div>'+lcLeg+columns(lcGi,fv,{w:1280,h:230,series:TREND_SERIES,revBars:1,drill:'lcloc'})+'</div>';
  } else {
-  chart='<div class="cc"><div class="cc-h"><h3>'+(metric==='rev'?'Net revenue':'Items sold')+' by location'+(localFilter?' · filtered':'')+'</h3>'+tgl('lcMetric',[['rev','Revenue'],['qty','Qty']],metric)+'</div>'+columns(locs.map(function(l){return {l:l,v:val(byL.get(l)),c:locShade(l)};}),fv,{w:1280,h:230,drill:'lcloc'})+'</div>';
+  chart='<div class="cc"><div class="cc-h"><h3>'+(metric==='rev'?'Net revenue':'Items sold')+' by location</h3>'+tgl('lcMetric',[['rev','Revenue'],['qty','Qty']],metric)+'</div>'+columns(locs.map(function(l){return {l:l,v:val(byL.get(l)),c:locShade(l)};}),fv,{w:1280,h:230,drill:'lcloc'})+'</div>';
  }
  var topCards=topDimByLoc(fRows,locs,dim);
  /* detailed comparison table for the chosen dimension */
- var drows=Array.from(group(fRows,dim.keyf)).map(function(e){var f=e[1][0],o={name:dim.name(e),cat:grpCat(f.grp),grp:f.grp,types:(level==='item'?Array.from(modTypesByItem.get(f.item)||[]).sort():[])},bl=group(e[1],function(r){return r.loc;});locs.forEach(function(l){o[l]=bl.has(l)?val(bl.get(l)):0;});o.avg=sum(locs,function(l){return o[l];})/locs.length;return o;});
+ var drows=Array.from(group(cmpRows,dim.keyf)).map(function(e){var f=e[1][0],o={name:dim.name(e),cat:grpCat(f.grp),grp:f.grp},bl=group(e[1],function(r){return r.loc;});locs.forEach(function(l){o[l]=bl.has(l)?val(bl.get(l)):0;});o.avg=sum(locs,function(l){return o[l];})/locs.length;return o;});
  var dCols=[{k:'name',l:dim.label,a:'l',w:dim.w,f:function(r){return esc(r.name);}}];
- if(level==='item'){dCols.push({k:'cat',l:'Category',a:'l',w:120,f:function(r){return esc(r.cat);}});dCols.push({k:'grp',l:'Menu group',a:'l',w:150,f:function(r){return esc(r.grp||'—');}});dCols.push({k:'types',l:'Modifier types',a:'l',w:160,v:function(r){return (r.types||[]).length;},f:function(r){var t=r.types||[];if(!t.length)return '<span style="color:var(--mu)">—</span>';return '<span data-tip="'+esc('Modifier types ('+t.length+')||'+t.join(' · '))+'">'+esc(t.slice(0,2).join(', '))+(t.length>2?' <span style="color:var(--mu)">+'+(t.length-2)+'</span>':'')+'</span>';}});}
- dCols=dCols.concat(locs.map(function(l){return {k:l,l:'<span style="color:'+locShade(l)+'">'+esc(l)+'</span>',f:function(r){return r[l]?fv(r[l]):'—';}};})).concat([{k:'avg',l:'Avg / location',f:function(r){return '<b>'+fv(r.avg)+'</b>';}}]);
- var filt=level==='item'?(dropdown('lccatf',(S.lcCatSel.length?sumLbl(S.lcCatSel,'All categories','categories'):'All categories'),150,checkList('lcCatSel','All categories',allCats),240)+dropdown('lcgrpf',(S.lcGrpSel.length?sumLbl(S.lcGrpSel,'All groups','groups'):'All groups'),150,checkList('lcGrpSel','All groups',allGrps),240)+dropdown('lctypef',(S.lcTypeSel.length?sumLbl(S.lcTypeSel,'All modifier types','types'):'All modifier types'),150,checkList('lcTypeSel','All modifier types',Array.from(allTypes).sort()),250)):'';
- var cmpTbl=tbl('lc'+level+'cmp',dim.label+' comparison · '+(metric==='rev'?'Net revenue':'Qty'),dCols,drows,{def:{k:'avg',d:'desc'},sfn:function(r){return r.name+' '+(r.cat||'')+' '+(r.grp||'')+' '+((r.types||[]).join(' '));},max:250,extra:filt});
+ if(level==='item'){dCols.push({k:'cat',l:'Category',a:'l',w:120,f:function(r){return esc(r.cat);}});dCols.push({k:'grp',l:'Menu group',a:'l',w:150,f:function(r){return esc(r.grp||'—');}});}
+ var lcCmpD=T('lcCmpD','amt'),lcCmpPct=lcCmpD==='pct',locTot2={};locs.forEach(function(l){locTot2[l]=val(cmpRows.filter(function(r){return r.loc===l;}));});
+ dCols=dCols.concat(locs.map(function(l){return {k:l,l:'<span style="color:'+locShade(l)+'">'+esc(l)+'</span>',f:function(r){return lcCmpPct?fP(locTot2[l]?r[l]/locTot2[l]:0):(r[l]?fv(r[l]):'—');}};})).concat([{k:'avg',l:'Avg / location',f:function(r){return lcCmpPct?'<b>'+fP(sum(locs,function(l){return locTot2[l]?r[l]/locTot2[l]:0;})/locs.length)+'</b>':'<b>'+fv(r.avg)+'</b>';}}]);
+ var filt=level==='item'?(dropdown('lccatf',(S.lcCatSel.length?sumLbl(S.lcCatSel,'All categories','categories'):'All categories'),150,checkList('lcCatSel','All categories',allCats),240)+dropdown('lcgrpf',(S.lcGrpSel.length?sumLbl(S.lcGrpSel,'All groups','groups'):'All groups'),150,checkList('lcGrpSel','All groups',allGrps),240)):(level==='grp'?dropdown('lcgrpf',(S.lcGrpSel.length?sumLbl(S.lcGrpSel,'All groups','groups'):'All groups'),150,checkList('lcGrpSel','All groups',allGrps),240):'');
+ var cmpTbl=tbl('lc'+level+'cmp',dim.label+' comparison · '+(lcCmpPct?'% of location':(metric==='rev'?'Net revenue':'Qty')),dCols,drows,{def:{k:'avg',d:'desc'},sfn:function(r){return r.name+' '+(r.cat||'')+' '+(r.grp||'');},max:250,extra:tgl('lcCmpD',[['amt','#'],['pct','%']],lcCmpD)+filt});
  var extra='';
  if(level==='item'){
   var cb=catBreak(fRows),cats=cb.keys,showAmt=T('lcCat','pct')==='amt';
@@ -739,21 +767,30 @@ function topModsByLoc(mrows,locs){
 /* Location Compare — modifier level: modifiers compared across locations */
 function vLocMods(head){
  if(!ensureMods())return head+modsLoading();
- var mrows=getMods();if(!mrows.length)return head+empty('No modifier data for '+esc(S.dr.text)+' with the selected filters.');
+ /* global Channel filter → modifiers: map the selected menus to their channels, then keep mods in those channels via chanOf(menu) — same approach Entree Mix (modCtx) uses. Date, Location & Dining already come from getMods. */
+ var chSel=[];S.ch.forEach(function(m){var c=chanOf(m);if(chSel.indexOf(c)<0)chSel.push(c);});
+ var mrows=getMods().filter(function(r){return !isModNote(r)&&(!chSel.length||chSel.indexOf(chanOf(r.menu))>=0);});if(!mrows.length)return head+empty('No modifier data for '+esc(S.dr.text)+' with the selected filters.');
+ /* Modifier-type (option group) picker — lives here in the Modifiers view, scopes every table/chart below */
+ var mtypes=Array.from(new Set(mrows.map(function(r){return r.gn;}))).filter(Boolean).sort();if(!S.lcModTypeSel)S.lcModTypeSel=[];
+ var mtDd=function(id){return dropdown(id,(S.lcModTypeSel.length?sumLbl(S.lcModTypeSel,'All modifier types','types'):'All modifier types'),180,checkList('lcModTypeSel','All modifier types',mtypes),280);};
+ var mtFilt='<div class="lt-head" style="margin:0 2px 10px"><div style="display:flex;align-items:center;gap:10px"><span style="font-size:11px;font-weight:700;color:var(--mu);text-transform:uppercase;letter-spacing:.04em">Modifier type</span>'+mtDd('lcmtype')+'</div></div>';
+ if(S.lcModTypeSel.length)mrows=mrows.filter(function(r){return S.lcModTypeSel.indexOf(r.gn)>=0;});
+ if(!mrows.length)return head+mtFilt+empty('No modifiers match the selected modifier type(s).');
  var metric='picks',val=function(a){return sum(a,function(r){return r.q;});},fv=fN;
  var locs=META.locs.filter(function(l){return mrows.some(function(r){return r.loc===l;});}),byL=group(mrows,function(r){return r.loc;}),tq=sum(mrows,function(r){return r.q;});
  var cards='<div class="loc-grid">'+locs.map(function(l){var a=byL.get(l),picks=sum(a,function(r){return r.q;});return '<div class="kc" style="border-left-color:'+locShade(l)+'"><div class="kl" style="color:'+locShade(l)+'">'+esc(l)+'</div><div class="kv" style="font-size:19px">'+fN(picks)+'</div><div class="ks">picks · '+fP(tq?picks/tq:0,0)+' of total</div></div>';}).join('')+'</div>';
  var mlDrill=(S.drill&&S.drill.modloc)||null,chart;
  if(mlDrill){var mlr=mrows.filter(function(r){return r.loc===mlDrill;}),byCh=Array.from(group(mlr,function(r){return chanOf(r.menu);})).map(function(e){return {l:e[0],v:val(e[1]),c:chanColor(e[0])};}).filter(function(x){return x.v>0;}).sort(function(a,b){return b.v-a.v;});chart='<div class="cc"><div class="cc-h"><h3>'+esc(mlDrill)+' · picks by channel</h3><button class="btn-sel" data-a="drillback" data-k="modloc">← Back</button></div>'+columns(byCh,fv,{w:1280,h:230})+'</div>';}
  else chart='<div class="cc"><div class="cc-h"><h3>Modifier picks by location</h3></div>'+columns(locs.map(function(l){return {l:l,v:val(byL.get(l)),c:locShade(l)};}),fv,{w:1280,h:230,drill:'modloc'})+'</div>';
- var grps=Array.from(new Set(mrows.map(function(r){return r.gn;}))).sort(),showAmt=T('lcMG','pct')==='amt';
- var gRows=grps.map(function(gnm){var o={grp:gnm};locs.forEach(function(l){var lr=byL.get(l);o[l]=val(lr.filter(function(r){return r.gn===gnm;}));o['t_'+l]=val(lr);});return o;});
- var gCols=[{k:'grp',l:'Modifier group',a:'l',w:180,f:function(r){return esc(r.grp);}}].concat(locs.map(function(l){return {k:l,l:'<span style="color:'+locShade(l)+'">'+esc(l)+'</span>',f:function(r){return showAmt?fv(r[l]):fP(r['t_'+l]?r[l]/r['t_'+l]:0);}};}));
- var gTbl=tbl('lcmg','Modifier group mix by location ('+(showAmt?'qty':'% of qty')+')',gCols,gRows,{extra:tgl('lcMG',[['pct','%'],['amt','Qty']],showAmt?'amt':'pct'),fit:1});
- var mods=Array.from(group(mrows,function(r){return r.m+'||'+r.gn;})).map(function(e){var o={mod:e[1][0].m,grp:e[1][0].gn},bl=group(e[1],function(r){return r.loc;});locs.forEach(function(l){o[l]=bl.has(l)?val(bl.get(l)):0;});o.avg=sum(locs,function(l){return o[l];})/locs.length;return o;});
- var mCols=[{k:'mod',l:'Modifier',a:'l',w:180,f:function(r){return esc(r.mod);}},{k:'grp',l:'Group',a:'l',w:140,f:function(r){return esc(r.grp);}}].concat(locs.map(function(l){return {k:l,l:'<span style="color:'+locShade(l)+'">'+esc(l)+'</span>',f:function(r){return r[l]?fv(r[l]):'—';}};})).concat([{k:'avg',l:'Avg / location',f:function(r){return '<b>'+fv(r.avg)+'</b>';}}]);
- var mTbl=tbl('lcmod','Modifier comparison · Picks',mCols,mods,{def:{k:'avg',d:'desc'},sfn:function(r){return r.mod+' '+r.grp;},max:300,fit:1});
- return head+cards+chart+topModsByLoc(mrows,locs)+gTbl+mTbl;
+ /* single comparison table with a By modifier / By group view toggle (replaces the old separate group-mix + modifier tables) */
+ var modView=T('lcModView','mod'),byGrp=modView==='grp',mDisp=T('lcMD','amt'),mPct=mDisp==='pct';
+ var lTot={};locs.forEach(function(l){lTot[l]=val(byL.get(l)||[]);});
+ var mKeyf=byGrp?function(r){return r.gn;}:function(r){return r.m+'||'+r.gn;};
+ var mRows=Array.from(group(mrows,mKeyf)).map(function(e){var o=byGrp?{mod:e[1][0].gn,grp:''}:{mod:e[1][0].m,grp:e[1][0].gn},bl=group(e[1],function(r){return r.loc;});locs.forEach(function(l){o[l]=bl.has(l)?val(bl.get(l)):0;});o.avg=sum(locs,function(l){return o[l];})/locs.length;return o;});
+ var mCols=(byGrp?[{k:'mod',l:'Modifier group',a:'l',w:200,f:function(r){return esc(r.mod);}}]:[{k:'mod',l:'Modifier',a:'l',w:180,f:function(r){return esc(r.mod);}},{k:'grp',l:'Group',a:'l',w:140,f:function(r){return esc(r.grp);}}]).concat(locs.map(function(l){return {k:l,l:'<span style="color:'+locShade(l)+'">'+esc(l)+'</span>',f:function(r){return mPct?fP(lTot[l]?r[l]/lTot[l]:0):(r[l]?fv(r[l]):'—');}};})).concat([{k:'avg',l:'Avg / location',f:function(r){return mPct?'<b>'+fP(sum(locs,function(l){return lTot[l]?r[l]/lTot[l]:0;})/locs.length)+'</b>':'<b>'+fv(r.avg)+'</b>';}}]);
+ var mViewTgl=tgl('lcModView',[['mod','By modifier'],['grp','By group']],modView);
+ var mTbl=tbl('lcmodcmp',(byGrp?'Modifier group':'Modifier')+' comparison by location · '+(mPct?'% of location picks':'picks'),mCols,mRows,{def:{k:'avg',d:'desc'},sfn:byGrp?function(r){return r.mod;}:function(r){return r.mod+' '+r.grp;},max:300,extra:mtDd('lcmtype2')+mViewTgl+tgl('lcMD',[['amt','#'],['pct','%']],mDisp)});
+ return head+mtFilt+cards+chart+topModsByLoc(mrows,locs)+mTbl;
 }
 
 /* Channels: top / bottom of a dimension (item / category / menu group) per channel, with % / # and Rev + Qty */
@@ -770,27 +807,23 @@ function topDimByChan(rows,tree,dim){
  return head+'<div class="lt-grid">'+cards+'</div>';
 }
 function vChannels(){
- var level=T('chLevel','item'),lvlHead='<div class="lt-head" style="margin:0 2px 12px"><div style="display:flex;align-items:center;gap:12px"><h3 style="font-size:14px;font-weight:700;text-transform:none;letter-spacing:0">Channels</h3>'+tgl('chLevel',[['item','Items'],['cat','Category'],['grp','Menu group'],['modifier','Modifiers']],level)+'</div></div>';
+ var level=T('chLevel','item'),lvlHead='<div class="lt-head view-bar"><div style="display:flex;align-items:center;gap:12px"><h3 style="font-size:14px;font-weight:700;text-transform:none;letter-spacing:0">Channels</h3>'+tgl('chLevel',[['item','Items'],['cat','Category'],['grp','Menu group'],['modifier','Modifiers']],level)+'</div></div>';
  if(level==='modifier')return vChanMods(lvlHead);
  var dim=DIM_RC[level]||DIM_RC.item;
  var F=eff('chanmenu'),rows=getItems(F);if(!rows.length)return lvlHead+empty('No items match the selected filters.');
- /* Items view: local Category / Menu group / Modifier-type filters + item→modifier-type map (same as Locations) */
- if(!S.chCatSel)S.chCatSel=[];if(!S.chGrpSel)S.chGrpSel=[];if(!S.chTypeSel)S.chTypeSel=[];
+ /* Items view: local Category / Menu group filters (scoped to the comparison table). Modifier-type filtering lives in the Modifiers view. */
+ if(!S.chCatSel)S.chCatSel=[];if(!S.chGrpSel)S.chGrpSel=[];
  var allCats=CATG_ORDER.filter(function(c){return rows.some(function(r){return grpCat(r.grp)===c;});});
  var allGrps=Array.from(new Set(rows.map(function(r){return r.grp;}))).sort();
- var modTypesByItem=new Map(),allTypes=new Set();
- var localFilter=level==='item'&&(S.chCatSel.length>0||S.chGrpSel.length>0||S.chTypeSel.length>0);
- var fRows=rows;
+ var fRows=rows;/* tab-wide set — cards, donut, channel summary, channel-mix chart, Channel×location table and top items all use the UNFILTERED rows */
+ var cmpRows=rows;/* only the dimension-×-channel comparison table honours the local Category / Menu-group filter (scoped to that one table) */
  if(level==='item'){
-  if(MODS_STATE==='none')ensureMods();
-  DATA.mods.forEach(function(r){if(r.d<S.dr.start||r.d>S.dr.end)return;if(S.loc.length&&S.loc.indexOf(r.loc)<0)return;if(!r.gn||r.gn==='(No option group)')return;var s=modTypesByItem.get(r.p);if(!s){s=new Set();modTypesByItem.set(r.p,s);}s.add(r.gn);allTypes.add(r.gn);});
-  if(S.chCatSel.length)fRows=fRows.filter(function(r){return S.chCatSel.indexOf(grpCat(r.grp))>=0;});
-  if(S.chGrpSel.length)fRows=fRows.filter(function(r){return S.chGrpSel.indexOf(r.grp)>=0;});
-  if(S.chTypeSel.length)fRows=fRows.filter(function(r){var s=modTypesByItem.get(r.item);return !!s&&S.chTypeSel.some(function(t){return s.has(t);});});
-  if(!fRows.length)return lvlHead+empty('No items match the selected filters.');
+  if(S.chCatSel.length)cmpRows=cmpRows.filter(function(r){return S.chCatSel.indexOf(grpCat(r.grp))>=0;});
+  if(S.chGrpSel.length)cmpRows=cmpRows.filter(function(r){return S.chGrpSel.indexOf(r.grp)>=0;});
  }
+ if(level==='grp'&&S.chGrpSel.length)cmpRows=cmpRows.filter(function(r){return S.chGrpSel.indexOf(r.grp)>=0;});/* Menu-group level: group picker scopes the comparison table */
  var tn=sum(fRows,function(r){return r.n;}),tree=chanTree(fRows),locs=META.locs.filter(function(l){return fRows.some(function(r){return r.loc===l;});});
- var W=cmpWindows(),byCnet=function(s,e){var m={};getItemsRange(F,s,e).forEach(function(r){var cc=chanOf(r.menu);m[cc]=(m[cc]||0)+r.n;});return m;},pCNet=(!localFilter&&W.pOk)?byCnet(W.pStart,W.pEnd):null,lCNet=(!localFilter&&W.lOk)?byCnet(W.lStart,W.lEnd):null;
+ var W=cmpWindows(),byCnet=function(s,e){var m={};getItemsRange(F,s,e).forEach(function(r){var cc=chanOf(r.menu);m[cc]=(m[cc]||0)+r.n;});return m;},pCNet=W.pOk?byCnet(W.pStart,W.pEnd):null,lCNet=W.lOk?byCnet(W.lStart,W.lEnd):null;
  var cards='<div class="loc-grid">'+tree.map(function(c){var sub=c.menus.length>1?c.menus.map(function(m){return esc(m.menu)+' '+f$(m.n);}).join(' · '):esc(c.menus[0].menu);
   return '<div class="kc" style="border-left-color:'+chanColor(c.cat)+'"><div class="kl">'+esc(c.cat)+'</div><div class="kv" style="font-size:19px">'+f$(c.n)+'</div><div class="ks">'+fP(tn?c.n/tn:0)+' mix · '+fN(c.q)+' items</div><div class="ks" style="margin-top:3px;line-height:1.4">'+sub+'</div>'+dBadge2(c.n,pCNet&&pCNet[c.cat],lCNet&&lCNet[c.cat])+'</div>';}).join('')+'</div>';
  var top='<div class="gr2">'+drillDonut('chchan',fRows,'chan')+hierSum(fRows,CHAN_TOP,dim,tn,'chsum','Channel summary')+'</div>';
@@ -806,45 +839,66 @@ function vChannels(){
  if(chmixDrill){var dl2=locs.map(function(l){var lr=fRows.filter(function(r){return r.loc===l&&chanOf(r.menu)===chmixDrill;});return {l:l,v:clVal(lr),c:locShade(l)};}).filter(function(x){return x.v>0;}).sort(function(a,b){return b.v-a.v;});clChart='<div class="cc"><div class="cc-h"><h3>'+esc(chmixDrill)+' · '+clLbl+' by location</h3><button class="btn-sel" data-a="drillback" data-k="chmix">← Back</button></div>'+columns(dl2,clF,{w:1280,h:260,pl:66})+'</div>';}
  else clChart='<div class="cc"><div class="cc-h"><h3>Channel mix by location</h3>'+tgl('clMetric',[['net','Net revenue'],['gross','Gross'],['qty','Qty']],clM)+'</div>'+clLeg+columns(clData,clF,{w:1280,h:260,pl:66,series:clSeries,stacked:1,drillSeries:'chmix'})+'</div>';
  var clRows=tree.map(function(c){var cr=fRows.filter(function(r){return chanOf(r.menu)===c.cat;}),bl=group(cr,function(r){return r.loc;});var o={chan:c.cat,tot:clVal(cr)};locs.forEach(function(l){o[l]=bl.has(l)?clVal(bl.get(l)):0;});return o;});
- var budCols2=clM==='net'?budVarCols(function(r){return r.tot;},function(r){return r.chan;}):[];/* BUDGET */
- var clCols=[{k:'chan',l:'Channel',a:'l',w:160,f:function(r){return chanChip(r.chan);}},{k:'tot',l:'Total',f:function(r){return '<b>'+clF(r.tot)+'</b>';}}].concat(budCols2).concat(locs.map(function(l){return {k:l,l:esc(l),f:function(r){return r[l]?clF(r[l]):'—';}};}));
- var clTbl=tbl('chloc','Channel × location ('+clLbl+')',clCols,clRows,{def:{k:'tot',d:'desc'},extra:tgl('clMetric',[['net','Net revenue'],['gross','Gross'],['qty','Qty']],clM)});
+ var clDisp=T('clDisp','amt');/* amt = # (amount/qty) · pct = % of each location's total; Total col = % of grand total */
+ var clLocTot={};locs.forEach(function(l){clLocTot[l]=clVal(fRows.filter(function(r){return r.loc===l;}));});var clGrand=sum(locs,function(l){return clLocTot[l];});
+ var clCell=function(v,tot){return clDisp==='pct'?(tot?fP(v/tot):'—'):(v?clF(v):'—');};
+ var budCols2=(clM==='net'&&clDisp==='amt')?budVarCols(function(r){return r.tot;},function(r){return r.chan;}):[];/* BUDGET */
+ var clCols=[{k:'chan',l:'Channel',a:'l',w:160,f:function(r){return chanChip(r.chan);}},{k:'tot',l:'Total',f:function(r){return '<b>'+(clDisp==='pct'?fP(clGrand?r.tot/clGrand:0):clF(r.tot))+'</b>';}}].concat(budCols2).concat(locs.map(function(l){return {k:l,l:esc(l),f:function(r){return clCell(r[l],clLocTot[l]);}};}));
+ var clTbl=tbl('chloc','Channel × location ('+(clDisp==='pct'?'% of location':clLbl)+')',clCols,clRows,{def:{k:'tot',d:'desc'},extra:tgl('clMetric',[['net','Net revenue'],['gross','Gross'],['qty','Qty']],clM)+tgl('clDisp',[['amt','#'],['pct','%']],clDisp)});
  var topCards=topDimByChan(fRows,tree,dim);
  /* dimension × channel comparison table */
  var cats=tree.map(function(c){return c.cat;});
- var drows=Array.from(group(fRows,dim.keyf)).map(function(e){var f=e[1][0],o={name:dim.name(e),cat:grpCat(f.grp),grp:f.grp,types:(level==='item'?Array.from(modTypesByItem.get(f.item)||[]).sort():[]),total:clVal(e[1])};cats.forEach(function(k){o[k]=clVal(e[1].filter(function(r){return chanOf(r.menu)===k;}));});return o;});
+ var drows=Array.from(group(cmpRows,dim.keyf)).map(function(e){var f=e[1][0],o={name:dim.name(e),cat:grpCat(f.grp),grp:f.grp,total:clVal(e[1])};cats.forEach(function(k){o[k]=clVal(e[1].filter(function(r){return chanOf(r.menu)===k;}));});return o;});
  var dCols=[{k:'name',l:dim.label,a:'l',w:dim.w,f:function(r){return esc(r.name);}}];
- if(level==='item'){dCols.push({k:'cat',l:'Category',a:'l',w:120,f:function(r){return esc(r.cat);}});dCols.push({k:'grp',l:'Menu group',a:'l',w:150,f:function(r){return esc(r.grp||'—');}});dCols.push({k:'types',l:'Modifier types',a:'l',w:160,v:function(r){return (r.types||[]).length;},f:function(r){var t=r.types||[];if(!t.length)return '<span style="color:var(--mu)">—</span>';return '<span data-tip="'+esc('Modifier types ('+t.length+')||'+t.join(' · '))+'">'+esc(t.slice(0,2).join(', '))+(t.length>2?' <span style="color:var(--mu)">+'+(t.length-2)+'</span>':'')+'</span>';}});}
- dCols=dCols.concat([{k:'total',l:'Total',f:function(r){return '<b>'+clF(r.total)+'</b>';}}]).concat(cats.map(function(k){return {k:k,l:'<span style="color:'+chanColor(k)+'">'+esc(k)+'</span>',f:function(r){return r[k]?clF(r[k]):'—';}};}));
- var filt=level==='item'?(dropdown('chcatf',(S.chCatSel.length?sumLbl(S.chCatSel,'All categories','categories'):'All categories'),150,checkList('chCatSel','All categories',allCats),240)+dropdown('chgrpf',(S.chGrpSel.length?sumLbl(S.chGrpSel,'All groups','groups'):'All groups'),150,checkList('chGrpSel','All groups',allGrps),240)+dropdown('chtypef',(S.chTypeSel.length?sumLbl(S.chTypeSel,'All modifier types','types'):'All modifier types'),150,checkList('chTypeSel','All modifier types',Array.from(allTypes).sort()),250)):'';
- var cmpTbl=tbl('ch'+level+'cmp',dim.label+' × channel ('+clLbl+')',dCols,drows,{def:{k:'total',d:'desc'},sfn:function(r){return r.name+' '+(r.cat||'')+' '+(r.grp||'')+' '+((r.types||[]).join(' '));},max:250,extra:filt});
+ if(level==='item'){dCols.push({k:'cat',l:'Category',a:'l',w:120,f:function(r){return esc(r.cat);}});dCols.push({k:'grp',l:'Menu group',a:'l',w:150,f:function(r){return esc(r.grp||'—');}});}
+ var cmpD=T('chCmpD','amt'),cmpPct=cmpD==='pct',chTot2={};cats.forEach(function(k){chTot2[k]=clVal(cmpRows.filter(function(r){return chanOf(r.menu)===k;}));});var cmpGrand=sum(cats,function(k){return chTot2[k];});
+ dCols=dCols.concat([{k:'total',l:'Total',f:function(r){return '<b>'+(cmpPct?fP(cmpGrand?r.total/cmpGrand:0):clF(r.total))+'</b>';}}]).concat(cats.map(function(k){return {k:k,l:'<span style="color:'+chanColor(k)+'">'+esc(k)+'</span>',f:function(r){return cmpPct?fP(chTot2[k]?r[k]/chTot2[k]:0):(r[k]?clF(r[k]):'—');}};}));
+ var filt=level==='item'?(dropdown('chcatf',(S.chCatSel.length?sumLbl(S.chCatSel,'All categories','categories'):'All categories'),150,checkList('chCatSel','All categories',allCats),240)+dropdown('chgrpf',(S.chGrpSel.length?sumLbl(S.chGrpSel,'All groups','groups'):'All groups'),150,checkList('chGrpSel','All groups',allGrps),240)):(level==='grp'?dropdown('chgrpf',(S.chGrpSel.length?sumLbl(S.chGrpSel,'All groups','groups'):'All groups'),150,checkList('chGrpSel','All groups',allGrps),240):'');
+ var cmpTbl=tbl('ch'+level+'cmp',dim.label+' × channel ('+(cmpPct?'% of channel':clLbl)+')',dCols,drows,{def:{k:'total',d:'desc'},sfn:function(r){return r.name+' '+(r.cat||'')+' '+(r.grp||'');},max:250,extra:tgl('chCmpD',[['amt','#'],['pct','%']],cmpD)+filt});
  var budCh=budCard(tree.map(function(c){return {l:c.cat,actual:sum(fRows.filter(function(r){return chanOf(r.menu)===c.cat;}),function(r){return r.n;})};}),'Net revenue vs budget',f$);/* BUDGET */
  return lvlHead+cards+top+clChart+budCh+clTbl+topCards+cmpTbl;
 }
 /* Channels — modifier level: modifiers by channel (dining option → channel), channel × location, top/bottom */
 function vChanMods(head){
  if(!ensureMods())return head+modsLoading();
- var mrows=getMods();if(!mrows.length)return head+empty('No modifier data for '+esc(S.dr.text)+' with the selected filters.');
+ /* global Channel filter → modifiers: map the selected menus to their channels, then keep mods in those channels via chanOf(menu) — same approach Entree Mix (modCtx) uses. Date, Location & Dining already come from getMods. */
+ var chSel=[];S.ch.forEach(function(m){var c=chanOf(m);if(chSel.indexOf(c)<0)chSel.push(c);});
+ var mrows=getMods().filter(function(r){return !isModNote(r)&&(!chSel.length||chSel.indexOf(chanOf(r.menu))>=0);});if(!mrows.length)return head+empty('No modifier data for '+esc(S.dr.text)+' with the selected filters.');
+ /* Modifier-type (option group) picker — lives here in the Modifiers view, scopes every table/chart below */
+ var mtypes=Array.from(new Set(mrows.map(function(r){return r.gn;}))).filter(Boolean).sort();if(!S.chModTypeSel)S.chModTypeSel=[];
+ var mtDd=function(id){return dropdown(id,(S.chModTypeSel.length?sumLbl(S.chModTypeSel,'All modifier types','types'):'All modifier types'),180,checkList('chModTypeSel','All modifier types',mtypes),280);};
+ var mtFilt='<div class="lt-head" style="margin:0 2px 10px"><div style="display:flex;align-items:center;gap:10px"><span style="font-size:11px;font-weight:700;color:var(--mu);text-transform:uppercase;letter-spacing:.04em">Modifier type</span>'+mtDd('chmtype')+'</div></div>';
+ if(S.chModTypeSel.length)mrows=mrows.filter(function(r){return S.chModTypeSel.indexOf(r.gn)>=0;});
+ if(!mrows.length)return head+mtFilt+empty('No modifiers match the selected modifier type(s).');
  var metric='picks',val=function(a){return sum(a,function(r){return r.q;});},fv=fN;
  var locs=META.locs.filter(function(l){return mrows.some(function(r){return r.loc===l;});});
  var byC=group(mrows,function(r){return chanOf(r.menu);}),chans=CHAN_ORDER.filter(function(c){return byC.has(c);}),tq=sum(mrows,function(r){return r.q;});
  var cards='<div class="loc-grid">'+chans.map(function(c){var a=byC.get(c),picks=sum(a,function(r){return r.q;});return '<div class="kc" style="border-left-color:'+chanColor(c)+'"><div class="kl">'+esc(c)+'</div><div class="kv" style="font-size:19px">'+fN(picks)+'</div><div class="ks">picks · '+fP(tq?picks/tq:0)+' mix</div></div>';}).join('')+'</div>';
+ var clDisp=T('chmLD','amt'),clPct=clDisp==='pct',locTot={};locs.forEach(function(l){locTot[l]=val(mrows.filter(function(r){return r.loc===l;}));});
  var clRows=chans.map(function(c){var cr=byC.get(c),bl=group(cr,function(r){return r.loc;});var o={chan:c,tot:val(cr)};locs.forEach(function(l){o[l]=bl.has(l)?val(bl.get(l)):0;});return o;});
- var clCols=[{k:'chan',l:'Channel',a:'l',w:160,f:function(r){return chanChip(r.chan);}},{k:'tot',l:'Total',f:function(r){return '<b>'+fv(r.tot)+'</b>';}}].concat(locs.map(function(l){return {k:l,l:esc(l),f:function(r){return r[l]?fv(r[l]):'—';}};}));
- var clTbl=tbl('chmloc','Channel × location (picks)',clCols,clRows,{def:{k:'tot',d:'desc'},fit:1});
+ var clCols=[{k:'chan',l:'Channel',a:'l',w:160,f:function(r){return chanChip(r.chan);}},{k:'tot',l:'Total',f:function(r){return '<b>'+(clPct?fP(tq?r.tot/tq:0):fv(r.tot))+'</b>';}}].concat(locs.map(function(l){return {k:l,l:esc(l),f:function(r){return clPct?fP(locTot[l]?r[l]/locTot[l]:0):(r[l]?fv(r[l]):'—');}};}));
+ var clTbl=tbl('chmloc','Channel × location ('+(clPct?'% of location':'picks')+')',clCols,clRows,{def:{k:'tot',d:'desc'},extra:tgl('chmLD',[['amt','#'],['pct','%']],clDisp)});
+ /* Location × channel — same matrix, transposed (locations as rows, channels as columns); % = each channel's share within that location */
+ var lxDisp=T('chmLX','amt'),lxPct=lxDisp==='pct';
+ var lxRows=locs.map(function(l){var lr=mrows.filter(function(r){return r.loc===l;}),o={loc:l,tot:val(lr)};chans.forEach(function(c){o[c]=val(lr.filter(function(r){return chanOf(r.menu)===c;}));});return o;});
+ var lxCols=[{k:'loc',l:'Location',a:'l',w:160,f:function(r){return esc(r.loc);}},{k:'tot',l:'Total',f:function(r){return '<b>'+(lxPct?fP(tq?r.tot/tq:0):fv(r.tot))+'</b>';}}].concat(chans.map(function(c){return {k:c,l:'<span style="color:'+chanColor(c)+'">'+esc(c)+'</span>',f:function(r){return lxPct?fP(r.tot?r[c]/r.tot:0):(r[c]?fv(r[c]):'—');}};}));
+ var lxTbl=tbl('chmlocx','Location × channel ('+(lxPct?'% of location':'picks')+')',lxCols,lxRows,{def:{k:'tot',d:'desc'},extra:tgl('chmLX',[['amt','#'],['pct','%']],lxDisp)});
  var clData=locs.map(function(l){var lr=mrows.filter(function(r){return r.loc===l;}),totl=val(lr);return {l:l,vals:chans.map(function(c){return val(lr.filter(function(r){return chanOf(r.menu)===c;}));}),tips:chans.map(function(c){var v=val(lr.filter(function(r){return chanOf(r.menu)===c;}));return c+' · '+l+'||'+fv(v)+(totl?'||'+fP(v/totl,1)+' of location':'');})};});
  var clSeries=chans.map(function(c){return {color:chanColor(c),label:c};});
  var clLeg='<div class="tr-leg" style="flex-wrap:wrap">'+clSeries.map(function(se){var v=byC.has(se.label)?val(byC.get(se.label)):0;return '<span class="chd" data-a="drill" data-c="mchmix" data-k="'+esc(se.label)+'" style="font-size:10.5px;margin-right:6px;cursor:pointer" data-tip="'+esc(se.label+'||'+fv(v)+' picks')+'"><i style="background:'+se.color+'"></i>'+esc(se.label)+'</span>';}).join('')+'</div>';
  var mchDrill=(S.drill&&S.drill.mchmix)||null,clChart;
  if(mchDrill){var mdl=locs.map(function(l){var lr=mrows.filter(function(r){return r.loc===l&&chanOf(r.menu)===mchDrill;});return {l:l,v:val(lr),c:locShade(l)};}).filter(function(x){return x.v>0;}).sort(function(a,b){return b.v-a.v;});clChart='<div class="cc"><div class="cc-h"><h3>'+esc(mchDrill)+' · picks by location</h3><button class="btn-sel" data-a="drillback" data-k="mchmix">← Back</button></div>'+columns(mdl,fv,{w:1280,h:260,pl:66})+'</div>';}
  else clChart='<div class="cc"><div class="cc-h"><h3>Channel mix by location</h3></div>'+clLeg+columns(clData,fv,{w:1280,h:260,pl:66,series:clSeries,stacked:1,drillSeries:'mchmix'})+'</div>';
- var tb=T('chMTop','top');
- var per='<div class="lt-head"><div style="display:flex;align-items:center;gap:12px"><h3 style="font-size:14px;font-weight:700;text-transform:none;letter-spacing:0">'+(tb==='top'?'Top':'Bottom')+' modifiers by channel</h3>'+tgl('chMTop',[['top','Top'],['bottom','Bottom']],tb)+'</div></div><div class="gr22">'+chans.map(function(c){var cr=byC.get(c),it=Array.from(group(cr,function(r){return r.m+'||'+r.gn;})).map(function(e){return {l:e[1][0].m,v:sum(e[1],function(r){return r.q;}),c:chanColor(c)};}).filter(function(x){return x.v>0;}).sort(function(a,b){return (tb==='top'?b.v-a.v:a.v-b.v)||String(a.l).localeCompare(String(b.l));}).slice(0,8);
-  return '<div class="cc" style="border-top:3px solid '+chanColor(c)+'"><h3>'+esc(c)+' · '+(tb==='top'?'top':'bottom')+' modifiers</h3>'+hbars(it,fN)+'</div>';}).join('')+'</div>';
- var mods=Array.from(group(mrows,function(r){return r.m+'||'+r.gn;})).map(function(e){var o={mod:e[1][0].m,grp:e[1][0].gn,total:val(e[1])};chans.forEach(function(c){o[c]=val(e[1].filter(function(r){return chanOf(r.menu)===c;}));});return o;});
- var mCols=[{k:'mod',l:'Modifier',a:'l',w:180,f:function(r){return esc(r.mod);}},{k:'grp',l:'Group',a:'l',w:130,f:function(r){return esc(r.grp);}},{k:'total',l:'Total',f:function(r){return '<b>'+fv(r.total)+'</b>';}}].concat(chans.map(function(c){return {k:c,l:'<span style="color:'+chanColor(c)+'">'+esc(c)+'</span>',f:function(r){return r[c]?fv(r[c]):'—';}};}));
- var mTbl=tbl('chmod','Modifier by channel (picks)',mCols,mods,{def:{k:'total',d:'desc'},sfn:function(r){return r.mod+' '+r.grp;},max:300,fit:1});
- return head+cards+clChart+clTbl+per+mTbl;
+ var tb=T('chMTop','top'),mpD=T('chMPct','amt'),mpPct=mpD==='pct';
+ var per='<div class="lt-head"><div style="display:flex;align-items:center;gap:12px"><h3 style="font-size:14px;font-weight:700;text-transform:none;letter-spacing:0">'+(tb==='top'?'Top':'Bottom')+' modifiers by channel</h3>'+tgl('chMTop',[['top','Top'],['bottom','Bottom']],tb)+tgl('chMPct',[['amt','#'],['pct','%']],mpD)+'</div></div><div class="gr22">'+chans.map(function(c){var ctot=val(byC.get(c)),cr=byC.get(c),it=Array.from(group(cr,function(r){return r.m+'||'+r.gn;})).map(function(e){var q=sum(e[1],function(r){return r.q;});return {l:e[1][0].m,v:mpPct?(ctot?q/ctot:0):q,c:chanColor(c)};}).filter(function(x){return x.v>0;}).sort(function(a,b){return (tb==='top'?b.v-a.v:a.v-b.v)||String(a.l).localeCompare(String(b.l));}).slice(0,8);
+  return '<div class="cc" style="border-top:3px solid '+chanColor(c)+'"><h3>'+esc(c)+' · '+(tb==='top'?'top':'bottom')+' modifiers · '+(mpPct?'% of channel':'picks')+'</h3>'+hbars(it,mpPct?function(v){return fP(v,1);}:fN)+'</div>';}).join('')+'</div>';
+ var modView=T('chModView','mod'),byGrp=modView==='grp',mDisp=T('chmMD','amt'),mPct=mDisp==='pct',chanTot={};chans.forEach(function(c){chanTot[c]=val(byC.get(c));});
+ var mKeyf=byGrp?function(r){return r.gn;}:function(r){return r.m+'||'+r.gn;};
+ var mods=Array.from(group(mrows,mKeyf)).map(function(e){var o=byGrp?{mod:e[1][0].gn,grp:''}:{mod:e[1][0].m,grp:e[1][0].gn};o.total=val(e[1]);chans.forEach(function(c){o[c]=val(e[1].filter(function(r){return chanOf(r.menu)===c;}));});return o;});
+ var mCols=(byGrp?[{k:'mod',l:'Modifier group',a:'l',w:200,f:function(r){return esc(r.mod);}}]:[{k:'mod',l:'Modifier',a:'l',w:180,f:function(r){return esc(r.mod);}},{k:'grp',l:'Group',a:'l',w:130,f:function(r){return esc(r.grp);}}]).concat([{k:'total',l:'Total',f:function(r){return '<b>'+(mPct?fP(tq?r.total/tq:0):fv(r.total))+'</b>';}}]).concat(chans.map(function(c){return {k:c,l:'<span style="color:'+chanColor(c)+'">'+esc(c)+'</span>',f:function(r){return mPct?fP(chanTot[c]?r[c]/chanTot[c]:0):(r[c]?fv(r[c]):'—');}};}));
+ var mViewTgl=tgl('chModView',[['mod','By modifier'],['grp','By group']],modView);
+ var mTbl=tbl('chmod',(byGrp?'Modifier group':'Modifier')+' by channel ('+(mPct?'% of channel':'picks')+')',mCols,mods,{def:{k:'total',d:'desc'},sfn:byGrp?function(r){return r.mod;}:function(r){return r.mod+' '+r.grp;},max:300,extra:mtDd('chmtype2')+mViewTgl+tgl('chmMD',[['amt','#'],['pct','%']],mDisp)});
+ return head+mtFilt+cards+clChart+clTbl+lxTbl+per+mTbl;
 }
 
 function vME(){
@@ -961,21 +1015,12 @@ function vPayment(){
  var cardN=sm(card,function(r){return r.n;}),altN=sm(alt,function(r){return r.n;}),cardAmt=sm(card,function(r){return r.a;}),altAmt=sm(alt,function(r){return r.a;});
  var gross=amt+tip,payout=cardRev-refund-fee,net=gross-fee-refund,cardNet=cardRev-fee-refund,avgTicket=cnt?amt/cnt:0;
  /* vs-previous / vs-last-year comparables from the payments feed */
- var W=cmpWindows(),payAgg=function(s,e){var rr=DATA.pays.filter(function(r){return r.d>=s&&r.d<=e&&(!S.loc.length||S.loc.indexOf(r.loc)>=0);}),p=rr.filter(function(r){return r.kind===0;}),rf=rr.filter(function(r){return r.kind===1;}),c=p.filter(function(r){return r.grp==='Card';}),al=p.filter(function(r){return r.grp==='Alt';}),a2=sm(p,function(r){return r.a;}),t2=sm(p,function(r){return r.t;}),f2=sm(p,function(r){return r.fee;}),rf2=sm(rf,function(r){return r.ref;}),cr=sm(c,function(r){return r.a+r.t;});return {cnt:sm(p,function(r){return r.n;}),gross:a2+t2,fee:f2,refund:rf2,cardRev:cr,altRev:sm(al,function(r){return r.a+r.t;}),avg:p.length?a2/sm(p,function(r){return r.n;}):0,net:a2+t2-f2-rf2,cardNet:cr-f2-rf2,payout:cr-rf2-f2};},pP=W.pOk?payAgg(W.pStart,W.pEnd):null,pL=W.lOk?payAgg(W.lStart,W.lEnd):null,pf2=function(x,k2){return x?x[k2]:null;};
- /* ── Payout overview (card settlement, by sales day) ── */
- var payoutRow='<div class="cc"><div class="cc-h"><h3>Payout overview</h3><span class="ks" style="margin:0">Card settlement, by sales day · '+esc(S.dr.text)+'</span></div><div class="krow k6" style="margin:0">'
-  +kpi('p','Card Payments',f$(cardRev),'captured card, incl. tip',dBadge2(cardRev,pf2(pP,'cardRev'),pf2(pL,'cardRev')))
-  +kpi('r','Refunds',(refund>0?'−':'')+f$(refund),fN(refN)+' refund'+(refN===1?'':'s'),dBadge2(refund,pf2(pP,'refund'),pf2(pL,'refund'),{inv:1}))
-  +kpi('o','Fees',(fee>0?'−':'')+f$(fee),'processing fees',dBadge2(fee,pf2(pP,'fee'),pf2(pL,'fee'),{inv:1}))
-  +kpi('o','Withholdings',f$2(0),'none')
-  +kpi('o','Chargebacks','—','not in Toast feed')
-  +kpi('g','Payout Total',f$(payout),'payments − refunds − fees',dBadge2(payout,pf2(pP,'payout'),pf2(pL,'payout')))
-  +'</div></div>';
- /* ── KPI grid ── */
+ var W=cmpWindows(),payAgg=function(s,e){var rr=DATA.pays.filter(function(r){var wd=payWin(r);return wd>=s&&wd<=e&&(!S.loc.length||S.loc.indexOf(r.loc)>=0)&&payStatusOk(r);}),p=rr.filter(function(r){return r.kind===0;}),rf=rr.filter(function(r){return r.kind===1;}),c=p.filter(function(r){return r.grp==='Card';}),al=p.filter(function(r){return r.grp==='Alt';}),a2=sm(p,function(r){return r.a;}),t2=sm(p,function(r){return r.t;}),f2=sm(p,function(r){return r.fee;}),rf2=sm(rf,function(r){return r.ref;}),cr=sm(c,function(r){return r.a+r.t;});return {cnt:sm(p,function(r){return r.n;}),gross:a2+t2,fee:f2,refund:rf2,cardRev:cr,altRev:sm(al,function(r){return r.a+r.t;}),avg:p.length?a2/sm(p,function(r){return r.n;}):0,net:a2+t2-f2-rf2,cardNet:cr-f2-rf2,payout:cr-rf2-f2};},pP=W.pOk?payAgg(W.pStart,W.pEnd):null,pL=W.lOk?payAgg(W.lStart,W.lEnd):null,pf2=function(x,k2){return x?x[k2]:null;};
+ /* ── KPI grid (now the top of the tab; the old Payout overview cards duplicated Card / Fees / Refunded / Card Net, so they were removed) ── */
  var k='<div class="krow">'
   +kpi('a','Total Payments',fN(cnt),'captured transactions',dBadge2(cnt,pf2(pP,'cnt'),pf2(pL,'cnt')))
-  +kpi('p','Card',f$(cardRev),fP(gross?cardRev/gross:0)+' · avg '+f$2(cardN?cardAmt/cardN:0),dBadge2(cardRev,pf2(pP,'cardRev'),pf2(pL,'cardRev')))
-  +kpi('b','Alt Payments',f$(altRev),fP(gross?altRev/gross:0)+' · avg '+f$2(altN?altAmt/altN:0),dBadge2(altRev,pf2(pP,'altRev'),pf2(pL,'altRev')))
+  +kpi('p','Card',f$(cardRev),'avg '+f$2(cardN?cardAmt/cardN:0),dBadge2(cardRev,pf2(pP,'cardRev'),pf2(pL,'cardRev')))
+  +kpi('b','Alt Payments',f$(altRev),'avg '+f$2(altN?altAmt/altN:0),dBadge2(altRev,pf2(pP,'altRev'),pf2(pL,'altRev')))
   +kpi('g','Avg Ticket',f$2(avgTicket),'amount ÷ payments',dBadge2(avgTicket,pf2(pP,'avg'),pf2(pL,'avg')))
   +kpi('t','Amount + Tip',f$(gross),'gross charged, tip included',dBadge2(gross,pf2(pP,'gross'),pf2(pL,'gross')))
   +'</div><div class="krow">'
@@ -996,8 +1041,17 @@ function vPayment(){
  else splitCard='<div class="cc"><h3>Card vs Alt payment split</h3>'+donut(split,f$,'paysplit')+'</div>';
  var psrcDrill=(S.drill&&S.drill.psrcloc)||null,srcCard;
  if(psrcDrill){var sr=pay.filter(function(r){return canonSrc(r.src)===psrcDrill;}),bySL=Array.from(group(sr,function(r){return r.loc;})).map(function(e){return {l:e[0],v:sm(e[1],function(r){return r.a+r.t;})};}).filter(function(x){return x.v>0;}).sort(function(a,b){return b.v-a.v;});bySL.forEach(function(x,i){x.c=purpleShade(i,bySL.length);});srcCard='<div class="cc"><div class="cc-h"><h3>'+esc(psrcDrill)+' · by location</h3><button class="btn-sel" data-a="drillback" data-k="psrcloc">← Back</button></div>'+hbars(bySL,f$)+'</div>';}
- else srcCard='<div class="cc"><h3>Top 10 sources by revenue</h3>'+hbars(bySrc.slice(0,10),f$,null,'psrcloc')+'</div>';
+ else{/* P11: show each source's share of total payments next to the amount (same % base as the payout cards) */
+  var srcPctF=function(v){return f$(v)+' <span style="font-size:.82em;color:var(--muted)">('+fP(gross?v/gross:0,0)+')</span>';};
+  var topSrc=bySrc.slice(0,10).map(function(x){return {l:x.l,v:x.v,c:x.c,tip:x.l+'||'+f$(x.v)+' · '+fP(gross?x.v/gross:0,1)+' of total payments'};});
+  srcCard='<div class="cc"><h3>Top 10 sources by revenue</h3>'+hbars(topSrc,srcPctF,null,'psrcloc')+'</div>';}
  var charts='<div class="gr22">'+splitCard+srcCard+'</div>';
+ /* P13: two pies — revenue / qty by source and by location, with a shared Rev/Qty toggle */
+ var pieM=T('payPieM','rev'),pieV=function(a){return pieM==='qty'?sm(a,function(r){return r.n;}):sm(a,function(r){return r.a+r.t;});},pieF=pieM==='qty'?fN:f$,pieLbl=pieM==='qty'?'Transactions':'Revenue';
+ var pieSrc=Array.from(group(pay,function(r){return canonSrc(r.src);})).map(function(e){return {l:e[0],v:pieV(e[1])};}).filter(function(x){return x.v>0;}).sort(function(a,b){return b.v-a.v;});pieSrc.forEach(function(p,i){p.c=purpleShade(i,pieSrc.length);});
+ var pieLoc=Array.from(group(pay,function(r){return r.loc;})).map(function(e){return {l:e[0],v:pieV(e[1])};}).filter(function(x){return x.v>0;}).sort(function(a,b){return b.v-a.v;});pieLoc.forEach(function(p,i){p.c=purpleShade(i,pieLoc.length);});
+ var pieHead='<div class="lt-head" style="margin:2px 2px 10px"><div style="display:flex;align-items:center;gap:12px"><h3 style="font-size:14px;font-weight:700;text-transform:none;letter-spacing:0">Payment mix</h3>'+tgl('payPieM',[['rev','Revenue'],['qty','Qty']],pieM)+'</div></div>';
+ var pieRow=pieHead+'<div class="gr22"><div class="cc"><h3>'+pieLbl+' by source</h3>'+pie(pieSrc,pieF)+'</div><div class="cc"><h3>'+pieLbl+' by location</h3>'+pie(pieLoc,pieF)+'</div></div>';
  /* ── unified payments breakdown: Card / Alt / Both, by location or by source, amount or % ── */
  var pBreak=T('payBreak','loc'),pType=T('payType','both'),pM=T('payM','amt');
  var pKeyf=pBreak==='loc'?function(r){return r.loc;}:function(r){return canonSrc(r.src);};
@@ -1032,10 +1086,30 @@ function vPayment(){
  var payChart='<div class="cc"><div class="cc-h"><h3>Payments breakdown</h3><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+breakSel+typeSel+tgl('payM',[['amt','Amount'],['pct','%']],pM)+'</div></div>'+payBody+'</div>';
  /* ── sources table ── */
  var srcRows=Array.from(group(pay,function(r){return canonSrc(r.src);})).map(function(e){var rev=sm(e[1],function(r){return r.a+r.t;}),n=sm(e[1],function(r){return r.n;});return {src:e[0],type:e[1][0].grp,n:n,rev:rev,avg:n?rev/n:0};});
- var tot=sm(srcRows,function(r){return r.rev;});
- var sCols=[{k:'src',l:'Source',a:'l',w:200,f:function(r){return '<span class="chd"><i style="background:'+(r.type==='Card'?'#7c3aed':'#55505f')+'"></i>'+esc(r.src)+'</span>';}},{k:'type',l:'Type',a:'l',w:130,f:function(r){return '<span class="bdg" style="background:'+(r.type==='Card'?'#ede9fe;color:#6d28d9':'#eceaef;color:#55505f')+'">'+(r.type==='Card'?'Card':'Alt Payment')+'</span>';}},{k:'n',l:'Transactions',f:function(r){return fN(r.n);}},{k:'rev',l:'Revenue',f:function(r){return '<b>'+f$(r.rev)+'</b>';}},{k:'avg',l:'Avg Ticket',f:function(r){return f$2(r.avg);}},{k:'mix',l:'Revenue Mix (%)',v:function(r){return r.rev;},f:function(r){return fP(tot?r.rev/tot:0);}}];
- var nb=note('<b>Payout</b> = captured card payments (incl. tip) − refunds − fees. Chargebacks and withholdings are not in the Toast Payments feed (chargebacks shown as —, withholdings $0). Refunds are attributed to the day they were processed. Numbers tie to Toast’s payout within ~0.3% (settlement-timing differences at the period edges).');
- return payoutRow+k+charts+payChart+nb+tbl('paysrc','Payment sources · '+fN(srcRows.length)+' shown',sCols,srcRows,{def:{k:'rev',d:'desc'},sfn:function(r){return r.src;},max:200});
+ var tot=sm(srcRows,function(r){return r.rev;}),totN=sm(srcRows,function(r){return r.n;});
+ var sCols=[{k:'src',l:'Source',a:'l',w:200,f:function(r){return '<span class="chd"><i style="background:'+(r.type==='Card'?'#7c3aed':'#55505f')+'"></i>'+esc(r.src)+'</span>';}},{k:'type',l:'Type',a:'l',w:130,f:function(r){return '<span class="bdg" style="background:'+(r.type==='Card'?'#ede9fe;color:#6d28d9':'#eceaef;color:#55505f')+'">'+(r.type==='Card'?'Card':'Alt Payment')+'</span>';}},{k:'n',l:'Transactions',f:function(r){return fN(r.n);}},{k:'nmix',l:'Txn Mix (%)',v:function(r){return r.n;},i:'This source as a share of all transactions (count) in view. All sources add up to 100%.',f:function(r){return fP(totN?r.n/totN:0);}},{k:'rev',l:'Revenue',f:function(r){return '<b>'+f$(r.rev)+'</b>';}},{k:'avg',l:'Avg Ticket',i:'Revenue divided by number of transactions for this source.',f:function(r){return f$2(r.avg);}},{k:'mix',l:'Revenue Mix (%)',v:function(r){return r.rev;},i:'This source as a share of all payment revenue (amount + tip) in view. All sources add up to 100%.',f:function(r){return fP(tot?r.rev/tot:0);}}];
+ var nb=note('<b>Payout</b> = captured card payments (incl. tip) − refunds − fees. Payments are counted in the period they <b>settled</b> (paid out), so Card Payments, Refunds and Fees tie to Toast’s payout <b>exactly</b> — a sale made this period but paid out in another belongs to that other period’s payout. The <b>Status</b> filter (top bar) chooses which payment statuses count — default is CAPTURED + AUTHORIZED (settled money); pick <i>All statuses</i> to include VOIDED / DENIED / ERROR. Refunds are attributed to the day they were processed and are not affected by the Status filter. Chargebacks are not in the Toast Payments feed (shown as —), so Payout Total can run a few dollars above Toast’s by the chargeback amount; withholdings are $0.');
+ /* P12: bottom table. "By location" = location → source hierarchy (click a location to expand its sources);
+    "By source" = the flat sortable source table. Mix % = share of total payments (same base as the cards). */
+ var payTblBy=T('payTblBy','loc'),tblToggle=tgl('payTblBy',[['loc','By location'],['src','By source']],payTblBy),bottomTbl;
+ if(payTblBy==='src'){
+  bottomTbl=tbl('paysrc','Payment sources · '+fN(srcRows.length)+' shown',sCols,srcRows,{def:{k:'rev',d:'desc'},sfn:function(r){return r.src;},max:200,extra:tblToggle});
+ }else{
+  var exp=S.sumOpen||{};
+  var locG=Array.from(group(pay,function(r){return r.loc;})).map(function(e){
+   var lrev=sm(e[1],function(r){return r.a+r.t;}),ln=sm(e[1],function(r){return r.n;});
+   var srcs=Array.from(group(e[1],function(r){return canonSrc(r.src);})).map(function(s){var sv=sm(s[1],function(r){return r.a+r.t;}),sn=sm(s[1],function(r){return r.n;});return {src:s[0],type:s[1][0].grp,n:sn,rev:sv,avg:sn?sv/sn:0};}).sort(function(a,b){return b.rev-a.rev;});
+   return {loc:e[0],n:ln,rev:lrev,avg:ln?lrev/ln:0,srcs:srcs};
+  }).sort(function(a,b){return b.rev-a.rev;});
+  var htm='<div class="tw"><div class="th2"><h3>Payment sources by location</h3><div class="tools">'+tblToggle+'</div></div><div class="tscroll"><table><thead><tr><th class="l" style="min-width:220px">Location / Source</th><th>Transactions</th><th data-tip="'+esc('Txn Mix (%)||Each location (and source within it) as a share of all transactions (count) in view.')+'">Txn Mix (%) <span class="hdr-i">ⓘ</span></th><th>Revenue</th><th data-tip="'+esc('Avg Ticket||Revenue divided by number of transactions.')+'">Avg Ticket <span class="hdr-i">ⓘ</span></th><th data-tip="'+esc('Rev Mix (%)||Each location (and source within it) as a share of total payments — amount + tip across all sources in view.')+'">Rev Mix (%) <span class="hdr-i">ⓘ</span></th></tr></thead><tbody>';
+  locG.forEach(function(g){var open=!!exp['paysrc:'+g.loc];
+   htm+='<tr style="cursor:pointer;background:var(--s2)" data-a="sumtog" data-k="paysrc:'+esc(g.loc)+'"><td class="l"><span style="display:inline-block;width:14px;color:var(--mu)">'+(open?'▾':'▸')+'</span><b>'+esc(g.loc)+'</b> <span style="color:var(--mu);font-weight:500">· '+g.srcs.length+' source'+(g.srcs.length===1?'':'s')+'</span></td><td>'+fN(g.n)+'</td><td>'+fP(cnt?g.n/cnt:0)+'</td><td><b>'+f$(g.rev)+'</b></td><td>'+f$2(g.avg)+'</td><td>'+fP(gross?g.rev/gross:0)+'</td></tr>';
+   if(open)g.srcs.forEach(function(s){htm+='<tr><td class="l" style="padding-left:34px"><span class="chd"><i style="background:'+(s.type==='Card'?'#7c3aed':'#55505f')+'"></i>'+esc(s.src)+'</span></td><td>'+fN(s.n)+'</td><td>'+fP(cnt?s.n/cnt:0)+'</td><td>'+f$(s.rev)+'</td><td>'+f$2(s.avg)+'</td><td>'+fP(gross?s.rev/gross:0)+'</td></tr>';});
+  });
+  htm+=(locG.length?'':'<tr><td class="l" colspan="6" style="color:var(--muted);padding:20px">No payments.</td></tr>')+'</tbody></table></div></div>';
+  bottomTbl=htm;
+ }
+ return k+charts+pieRow+payChart+nb+bottomTbl;
 }
 
 function vPaymentPH(){
@@ -1208,15 +1282,16 @@ function dateDropdown(){
  return dropdown('date',esc(dr.text||dr.label),190,body,320);
 }
 function filterbar(){
- var t=TF[S.tab]||{},h='<div class="fb"><div class="fb-r"><span class="fb-lbl">Calendar</span><div class="tgl-g"><button class="tgl'+(S.cal!=='month'?' on':'')+'" data-a="cal" data-v="fiscal" title="4-4-5 fiscal periods">Fiscal</button><button class="tgl'+(S.cal==='month'?' on':'')+'" data-a="cal" data-v="month" title="Calendar months">Month</button></div><div class="fb-sep"></div><span class="fb-lbl">Date range</span>'+dateDropdown();
+ var t=TF[S.tab]||{},modLvl=(S.tab==='loccompare'&&T('lcLevel','item')==='modifier')||(S.tab==='chanmenu'&&T('chLevel','item')==='modifier'),h='<div class="fb"><div class="fb-r"><span class="fb-lbl">Calendar</span><div class="tgl-g"><button class="tgl'+(S.cal!=='month'?' on':'')+'" data-a="cal" data-v="fiscal" title="4-4-5 fiscal periods">Fiscal</button><button class="tgl'+(S.cal==='month'?' on':'')+'" data-a="cal" data-v="month" title="Calendar months">Month</button></div><div class="fb-sep"></div><span class="fb-lbl">Date range</span>'+dateDropdown();
  if(t.dn)h+='<div class="fb-sep"></div><span class="fb-lbl">Dining option</span>'+dropdown('dn',esc(chanLabel('dn',S.dn,'All Dining Options','Dining Options')),170,groupedCheck('dn','All Dining Options',META.dining,dnChan),280);
  if(S.tab==='meoverall'){var cur=T('meCh','ALL'),curLbl=meLabel(cur),rowsH='<div class="dr-it'+(cur==='ALL'?' on':'')+'" data-a="meset" data-v="ALL"><span>Overall</span></div><div class="dr-it'+(cur==='BL'?' on':'')+'" data-a="meset" data-v="BL"><span>Blended</span></div><div class="dr-div"></div>';
   chanGroups(META.menus,chanOf).forEach(function(g){var cv='cat:'+g.cat,col=chanColor(g.cat);
    rowsH+='<div class="dr-it'+(cur===cv?' on':'')+'" style="justify-content:flex-start;gap:9px;font-weight:700" data-a="meset" data-v="'+esc(cv)+'"><i style="width:8px;height:8px;border-radius:2px;background:'+col+';display:inline-block"></i><span>'+esc(chanDisp(g.cat))+'</span></div>';});
   h+='<div class="fb-sep"></div><span class="fb-lbl">Channel</span>'+dropdown('mech',esc(curLbl),200,rowsH,230);}
  if(t.ch)h+='<div class="fb-sep"></div><span class="fb-lbl">Channel</span>'+dropdown('ch',esc(chanLabel('ch',S.ch,'All Channels','Channels')),170,catCheck('ch','All Channels',META.menus,chanOf),230);
- if(t.cat)h+='<div class="fb-sep"></div><span class="fb-lbl">Category</span>'+dropdown('cat',esc(chanLabel('cat',S.cat,'All Categories','Categories')),170,grpCheck('cat','All Categories',META.groups),230);
+ if(t.cat&&!modLvl)h+='<div class="fb-sep"></div><span class="fb-lbl">Category</span>'+dropdown('cat',esc(chanLabel('cat',S.cat,'All Categories','Categories')),170,grpCheck('cat','All Categories',META.groups),230);/* Category can't filter modifier rows (no menu group on them) — hide it on the Modifiers level */
  if(t.loc&&META.locs.length>1)h+='<div class="fb-sep"></div><span class="fb-lbl">Location</span>'+dropdown('loc',esc(sumLbl(S.loc,'All Locations','Locations')),130,checkList('loc','All Locations',META.locs));
+ if(S.tab==='payment'){var _ps=payStatusUniverse();if(_ps.length>1)h+='<div class="fb-sep"></div><span class="fb-lbl">Status</span>'+dropdown('payStatus',esc(sumLbl(S.payStatus,'All statuses','statuses')),140,checkList('payStatus','All statuses',_ps));}
  return h+'</div></div>';
 }
 function tabsbar(){return '<div class="tabs-o"><div class="tabs-i">'+TABS.map(function(t){return '<button class="tb'+(S.tab===t[0]?' on':'')+'" data-a="tab" data-k="'+t[0]+'">'+t[1]+'</button>';}).join('')+'</div></div>';}
@@ -1257,21 +1332,40 @@ function topbar(){
  return '<div class="topbar"><div class="tb-l"><button class="nav-toggle" data-a="nav" title="Show / hide menu">☰</button><div><h2>'+esc(cur[1])+'</h2><div class="tb-sub">'+fN(nUnique())+' menu items · '+esc(S.dr.text)+' · '+META.locs.length+' location'+(META.locs.length===1?'':'s')+(pb?' · <span class="pbadge">'+esc(pb)+'</span>':'')+'</div></div></div>'+
   '<div class="tb-r"><div class="hdr-status"><span class="status-dot"></span>'+('Live'+(payload.meta.asOf?' · updated '+new Date(payload.meta.asOf).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):''))+'</div><button class="tb-theme" data-a="theme" title="Switch light / dark">◐</button></div></div>';
 }
+/* measure the sticky filterbar so the view-bar (Channels/Locations level selector) can stick right beneath it */
+function measureSticky(app){app=app||document.getElementById('app');if(!app)return;var sb=app.querySelector('.sticky-bar');if(sb)document.documentElement.style.setProperty('--sbh',Math.round(sb.getBoundingClientRect().height)+'px');}
+if(typeof window!=='undefined')window.addEventListener('resize',function(){measureSticky();});
 function render(){
  if(typeof TIP!=='undefined'&&TIP){TIP.style.display='none';TIP._pin=false;}
  var app=document.getElementById('app'),sy=window.scrollY,body,oldTs=app.querySelector('.tscroll'),ts0=oldTs?oldTs.scrollTop:0,tsTab=app.getAttribute('data-tab');
  try{body=(ITEMTABS[S.tab]&&DATA.items.length&&itemRange()!=='full')?itemRangeMsg():VIEWS[S.tab]();}catch(e){body=empty('Something went wrong rendering this tab: '+esc(e.message));if(window.console)console.error(e);}
  app.innerHTML='<div class="layout">'+sidebar()+'<div class="main"><div class="topwrap">'+topbar()+'</div><div class="sticky-bar">'+filterbar()+'</div>'+banner()+'<div id="tabbody">'+body+'</div></div></div>'+(S.open?'<div class="ovl" data-a="close"></div>':'');
- if(S.open){var sb=app.querySelector('.sticky-bar');sb.style.zIndex=160;}
+ measureSticky(app);/* set --sbh so the sticky view-bar parks right below the filterbar */
+ if(S.open){var sb=app.querySelector('.sticky-bar');sb.style.zIndex=160;placeDrop(app);}
  window.scrollTo(0,sy);
  var nt=app.querySelector('.tscroll');if(nt&&tsTab===S.tab)nt.scrollTop=ts0;app.setAttribute('data-tab',S.tab);
  app.querySelectorAll('input[data-part="1"]').forEach(function(i){i.indeterminate=true;});
  if(S.focus){var el=document.getElementById(S.focus);if(el){el.focus();var l=el.value.length;try{el.setSelectionRange(l,l);}catch(e){}}S.focus=null;}
 }
+/* Position the open dropdown menu as fixed so it escapes any clipping table card (.tw). Opens below
+   its button; flips ABOVE when there isn't room below; caps height to the available space so a long
+   menu SCROLLS instead of being cut off. Re-runs on every render while the menu stays open. */
+function placeDrop(app){
+ var drm=app.querySelector('.drm');if(!drm)return;
+ var btn=drm.previousElementSibling;if(!btn||!btn.getBoundingClientRect)return;
+ var r=btn.getBoundingClientRect(),vw=window.innerWidth,vh=window.innerHeight,m=8;
+ drm.style.position='fixed';drm.style.top='auto';drm.style.bottom='auto';drm.style.left='auto';drm.style.right='auto';drm.style.maxHeight='none';
+ var dw=drm.offsetWidth,dh=drm.offsetHeight;
+ drm.style.left=Math.max(m,Math.min(r.left,vw-m-dw))+'px';
+ var below=vh-r.bottom-m,above=r.top-m;
+ if(dh<=below||below>=above){drm.style.top=(r.bottom+4)+'px';drm.style.maxHeight=Math.max(0,below)+'px';}
+ else{drm.style.bottom=(vh-r.top+4)+'px';drm.style.maxHeight=Math.max(0,above)+'px';}
+ drm.style.overflowY='auto';
+}
 function toast(msg){var t=document.getElementById('toast');t.textContent=msg;t.style.display='block';clearTimeout(toast._h);toast._h=setTimeout(function(){t.style.display='none';},6000);}
 
 /* ───────── data load / upload ───────── */
-function loadData(items,mods,pays,att,embedded,files){DATA.items=items;DATA.mods=mods;DATA.pays=pays;DATA.att=att;DATA.embedded=embedded;DATA.weekly=embedded?EMB_WEEKLY:null;DATA.files=files||[];computeMeta();computeAnchors();S.dr=defaultRange();S.ch=[];S.cat=[];S.loc=[];S.dn=[];S.imGrpSel=[];S.lcCatSel=[];S.lcGrpSel=[];S.lcTypeSel=[];S.chCatSel=[];S.chGrpSel=[];S.chTypeSel=[];S.drill={};S.real=false;S.sort={};S.q={};S.t={};S.open=null;S.custom={s:'',e:''};}
+function loadData(items,mods,pays,att,embedded,files){DATA.items=items;DATA.mods=mods;DATA.pays=pays;DATA.att=att;DATA.embedded=embedded;DATA.weekly=embedded?EMB_WEEKLY:null;DATA.files=files||[];computeMeta();computeAnchors();S.dr=defaultRange();S.ch=[];S.cat=[];S.loc=[];S.dn=[];S.payStatus=['CAPTURED','AUTHORIZED'];S.imGrpSel=[];S.lcCatSel=[];S.lcGrpSel=[];S.lcModTypeSel=[];S.chCatSel=[];S.chGrpSel=[];S.chModTypeSel=[];S.drill={};S.real=false;S.sort={};S.q={};S.t={};S.open=null;S.custom={s:'',e:''};}
 function loadEmbedded(){loadData(EMB_ITEMS,decodeMods(EMB_MODS),decodePays(EMB_PAYS),decodeAtt(EMB_ATT),true);}
 function handleFiles(list){
  var files=Array.from(list);if(!files.length)return;

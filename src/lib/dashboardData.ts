@@ -2,7 +2,7 @@
 // prototype used for its embedded data, so the dashboard engine can consume it unchanged:
 //   items -> one object per date/location/menu/menu group/item (output.agg_item_daily + dimensions)
 //   mods  -> compact {dates, locs, dining, parents, groups, mods, rows}     (sem.sem_order_items)
-//   pays  -> [date, location, type, voided, count, amount, tips] rows       (sem.sem_order_payments)
+//   pays  -> [saleDay, loc, grp(Card/Alt), src, kind(0=pay,1=refund), n, amount, tips, fee, refund, status, paidDay] (sem.sem_order_payments)
 //   att   -> compact {days, locs, menus, items, groups, c, i, roles}       (sem.sem_order_items, check level)
 import { db } from "./db";
 
@@ -83,19 +83,24 @@ export async function getDashboardData(startParam?: string | null, endParam?: st
                   ELSE coalesce(nullif(other_payment_name,''), nullif(drv_payment_sub_type,''), payment_type, 'Other') END src,
              0 kind, count(*)::int n,
              sum(coalesce(payment_amount,0))::float8 a, sum(coalesce(drv_tips,0))::float8 t,
-             sum(coalesce(payment_processing_fee_amount,0))::float8 fee, 0::float8 ref
+             sum(coalesce(payment_processing_fee_amount,0))::float8 fee, 0::float8 ref,
+             coalesce(payment_status,'(unknown)') st,
+             to_char(to_date(paid_business_date::text,'YYYYMMDD'),'YYYY-MM-DD') pd
         FROM sem.sem_order_payments
-       -- Toast's Payments summary counts gift cards, which settle as AUTHORIZED (not CAPTURED);
-       -- including AUTHORIZED makes payment count + tips tie exactly to the Toast report.
-       WHERE payment_status IN ('CAPTURED','AUTHORIZED') AND order_business_date BETWEEN $1 AND $2
-       GROUP BY 1,2,3,4
+       -- All payment statuses are shipped (keyed by st); the Payout view's Status filter
+       -- defaults to CAPTURED+AUTHORIZED (gift cards settle as AUTHORIZED, not CAPTURED).
+       -- pd = settlement / payout date (paid_business_date). The Payout view windows on pd so the
+       -- card total ties to Toast's payout exactly: a Nov sale paid out in Oct belongs to Oct's payout.
+       WHERE order_business_date BETWEEN $1 AND $2
+       GROUP BY 1,2,3,4,11,12
       UNION ALL
       SELECT to_char(to_date(payment_refund_business_date::text,'YYYYMMDD'),'YYYY-MM-DD') d, store_location_id loc,
              CASE WHEN drv_payment_type_group = 'Credit/debit' THEN 'Card' ELSE 'Alt' END grp,
              CASE WHEN drv_payment_type_group = 'Credit/debit' THEN 'Card'
                   ELSE coalesce(nullif(other_payment_name,''), nullif(drv_payment_sub_type,''), payment_type, 'Other') END src,
              1 kind, count(*)::int n, 0::float8 a, 0::float8 t, 0::float8 fee,
-             sum(coalesce(drv_refund_net,0))::float8 ref
+             sum(coalesce(drv_refund_net,0))::float8 ref, '(refund)'::text st,
+             to_char(to_date(payment_refund_business_date::text,'YYYYMMDD'),'YYYY-MM-DD') pd
         FROM sem.sem_order_payments
        WHERE coalesce(drv_refund_net,0) <> 0 AND payment_refund_business_date BETWEEN $1 AND $2
        GROUP BY 1,2,3,4`, [s, e]),
@@ -133,7 +138,7 @@ export async function getDashboardData(startParam?: string | null, endParam?: st
   return {
     items: items.rows.map((r) => ({ ...r, tags: "[]" })),
     mods: { dates: md.dates.list, locs: md.locs.list, dining: md.dining.list, parents: md.parents.list, groups: md.groups.list, mods: md.mods.list, menus: md.menus.list, rows: modRows },
-    pays: pays.rows.map((r) => [r.d, r.loc, r.grp, r.src, r.kind, r.n, Math.round(r.a * 100) / 100, Math.round(r.t * 100) / 100, Math.round(r.fee * 100) / 100, Math.round(r.ref * 100) / 100]),
+    pays: pays.rows.map((r) => [r.d, r.loc, r.grp, r.src, r.kind, r.n, Math.round(r.a * 100) / 100, Math.round(r.t * 100) / 100, Math.round(r.fee * 100) / 100, Math.round(r.ref * 100) / 100, r.st, r.pd]),
     att: { days: at.days.list, locs: at.locs.list, menus: at.menus.list, items: at.items.list, groups: at.groups.list, c, i, x, roles: ROLES },
     hours: hoursQ.rows.map((r: { d: string; hr: number; loc: string; net: number }) => [r.d, r.hr, r.loc, Math.round(r.net)]),
     salesDaily: salesDailyRes.rows.map((r: { d: string; loc: string; net: number; qty: number }) => [r.d, r.loc, Math.round(r.net * 100) / 100, Math.round(r.qty || 0)]),
