@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { requireRole, visibleUsers, canDeleteUser } from "@/lib/auth";
 import { listUsers } from "@/lib/users";
-import { getOpenLocations, getGrouping, getBudget } from "@/lib/settings";
+import { getOpenLocations, getGrouping, getBudget, ensureBudgetLines } from "@/lib/settings";
 import { getToastDimensions } from "@/lib/toastDims";
 import { defaultChannelOfMenu, defaultChannelOfDining, defaultCategoryOfGroup } from "@/lib/groupingDefaults";
 import { LOCATIONS } from "@/lib/locations";
@@ -30,7 +30,7 @@ async function AdminBody() {
   const viewer = await requireRole(["admin", "owner"]);
   const users = visibleUsers(viewer, await listUsers());
   const open = await getOpenLocations();
-  const [dims, g, budget] = await Promise.all([getToastDimensions(), getGrouping(), getBudget()]);
+  const [dims, g, budget, budgetLines] = await Promise.all([getToastDimensions(), getGrouping(), getBudget(), ensureBudgetLines()]);
   const budgetLocations = (open.length ? open : [...LOCATIONS]).filter((l) => (LOCATIONS as readonly string[]).includes(l));
   // Pre-fill each input with the CURRENT effective mapping: a saved override if the owner set one,
   // otherwise the built-in default the dashboard is built with — so they see the real configuration.
@@ -109,7 +109,7 @@ async function AdminBody() {
             </>
           ) },
           { id: "budget", label: "Budget", panel: (
-            <BudgetEditor budget={budget} locations={budgetLocations} action={saveBudgetAction} />
+            <BudgetEditor budget={budget} lines={budgetLines} locations={budgetLocations} action={saveBudgetAction} />
           ) },
         ]} />
       </main>

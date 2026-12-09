@@ -2,10 +2,10 @@
 
 import { Fragment, useActionState, useState } from "react";
 import type { ActionState } from "./actions";
-import type { BudgetConfig } from "@/lib/settings";
+import type { BudgetConfig, BudgetLineDef } from "@/lib/settings";
 import {
-  BUDGET_LINES, BUDGET_CATEGORIES, FISCAL_YEARS, CALENDAR_YEARS,
-  FISCAL_PERIODS, MONTHS, colLabel,
+  FISCAL_YEARS, CALENDAR_YEARS,
+  FISCAL_PERIODS, MONTHS, colLabel, LOCAL_LINE_CATEGORY,
 } from "@/lib/budgetConfig";
 
 type Mode = "fiscal" | "monthly";
@@ -13,12 +13,17 @@ type Cell = Record<string, Record<string, Record<string, string | number>>>; // 
 type Work = { fiscal: Record<string, Cell>; monthly: Record<string, Cell> }; // mode -> year -> cells
 
 export default function BudgetEditor({
-  budget, locations, action,
+  budget, lines, locations, action,
 }: {
   budget: BudgetConfig;
+  lines: BudgetLineDef[];
   locations: string[];
   action: (prev: ActionState, fd: FormData) => Promise<ActionState>;
 }) {
+  // Each cell is keyed by line.id (the fixed slug); the owner sees line.name. Category is owned
+  // by WBR, so use the line's category if WBR supplied one, else a local display-only fallback.
+  const catOf = (l: BudgetLineDef) => l.category ?? LOCAL_LINE_CATEGORY[l.id] ?? "Other";
+  const categories = [...new Set(lines.map(catOf))];
   const [res, formAction, pending] = useActionState(action, undefined);
   const [mode, setMode] = useState<Mode>("fiscal");
   const [year, setYear] = useState<string>("2026");
@@ -50,7 +55,7 @@ export default function BudgetEditor({
     return Object.values(cc).some((lm) => Object.values(lm).some((v) => Number(v) > 0));
   };
   const locColTotal = (loc: string): number =>
-    BUDGET_LINES.reduce((s, l) => s + (Number(work[mode]?.[year]?.[col]?.[loc]?.[l.line]) || 0), 0);
+    lines.reduce((s, l) => s + (Number(work[mode]?.[year]?.[col]?.[loc]?.[l.id]) || 0), 0);
   const grandTotal = (): number => locations.reduce((s, l) => s + locColTotal(l), 0);
 
   const copyToAll = () => setWork((w) => {
@@ -64,9 +69,9 @@ export default function BudgetEditor({
   const downloadTemplate = () => {
     const head = ["Location", "Category", "Line", ...cols.map((c) => colLabel(mode, c))];
     const rows = [head.join(",")];
-    for (const loc of locations) for (const l of BUDGET_LINES) {
-      const cells = cols.map((c) => { const v = work[mode]?.[year]?.[c]?.[loc]?.[l.line]; return v == null ? "" : String(v); });
-      rows.push([loc, l.category, l.line, ...cells].map((x) => /[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x).join(","));
+    for (const loc of locations) for (const l of lines) {
+      const cells = cols.map((c) => { const v = work[mode]?.[year]?.[c]?.[loc]?.[l.id]; return v == null ? "" : String(v); });
+      rows.push([loc, catOf(l), l.name, ...cells].map((x) => /[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x).join(","));
     }
     const blob = new Blob([rows.join("\n")], { type: "text/csv" });
     const a = document.createElement("a");
@@ -116,20 +121,20 @@ export default function BudgetEditor({
             </tr>
           </thead>
           <tbody>
-            {BUDGET_CATEGORIES.map((cat) => {
-              const lines = BUDGET_LINES.filter((l) => l.category === cat);
-              if (!lines.length) return null;
+            {categories.map((cat) => {
+              const catLines = lines.filter((l) => catOf(l) === cat);
+              if (!catLines.length) return null;
               return (
                 <Fragment key={cat}>
                   <tr><td colSpan={1 + locations.length} style={catRow}>{cat}</td></tr>
-                  {lines.map((l) => (
-                    <tr key={l.line} style={{ borderTop: "1px solid var(--ln)" }}>
-                      <td style={{ ...td, textAlign: "left" }}>{l.line}</td>
+                  {catLines.map((l) => (
+                    <tr key={l.id} style={{ borderTop: "1px solid var(--ln)" }}>
+                      <td style={{ ...td, textAlign: "left" }}>{l.name}</td>
                       {locations.map((loc) => (
                         <td key={loc} style={td}>
                           <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
                             <span style={dollarSign}>$</span>
-                            <input className="budin" type="number" min={0} step="0.01" inputMode="decimal" value={amt(col, loc, l.line)} onChange={(e) => setAmt(loc, l.line, e.target.value)} placeholder="–" style={{ ...inp, paddingLeft: 16 }} />
+                            <input className="budin" type="number" min={0} step="0.01" inputMode="decimal" value={amt(col, loc, l.id)} onChange={(e) => setAmt(loc, l.id, e.target.value)} placeholder="–" style={{ ...inp, paddingLeft: 16 }} />
                           </div>
                         </td>
                       ))}

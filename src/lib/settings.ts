@@ -1,6 +1,6 @@
 import { db } from "./db";
 import { LOCATIONS } from "./locations";
-import { BUDGET_LINE_SET } from "./budgetConfig";
+import { BUDGET_LINES } from "./budgetConfig";
 
 // App settings — Neon Postgres (schema "app", key/value). Admin/owner controlled.
 // Lazily creates the table so it works on serverless hosts (Vercel).
@@ -65,10 +65,39 @@ export async function getSettings(): Promise<AppSettings> {
   return { openLocations, grouping };
 }
 
+// ── Budget line list ──────────────────────────────────────────────────────────
+// The single source of truth for budget lines, shared by PMIX and WBR (both read this same
+// app_settings row). Each line has a FIXED id (lowercase slug, minted once, never changed or
+// reused) and a display name. Budget amounts are stored under the id, so a rename (change `name`
+// only) never loses amounts. Seeded once from BUDGET_LINES.
+//
+// `category` is OPTIONAL and OWNED BY WBR — PMIX does not write it (PMIX groups by channel via
+// dnChan, not category). If WBR adds a category to a line, PMIX reads it for the editor grid;
+// otherwise the editor falls back to LOCAL_LINE_CATEGORY (display-only).
+export type BudgetLineDef = { id: string; name: string; category?: string };
+
+const BUDGET_LINES_SEED: BudgetLineDef[] = BUDGET_LINES.map((l) => ({ id: l.id, name: l.line }));
+
+// Read the live line list; falls back to the in-memory seed if the row hasn't been created yet
+// (no DB write — safe for the dashboard/read paths).
+export async function getBudgetLines(): Promise<BudgetLineDef[]> {
+  const stored = await getKey<BudgetLineDef[]>("budget_lines", []);
+  return Array.isArray(stored) && stored.length ? stored : BUDGET_LINES_SEED;
+}
+
+// Create the line-list row from the seed if it doesn't exist yet (idempotent upsert). Call this
+// from write/admin paths so the DB holds the canonical list that WBR also reads.
+export async function ensureBudgetLines(): Promise<BudgetLineDef[]> {
+  const stored = await getKey<BudgetLineDef[]>("budget_lines", []);
+  if (Array.isArray(stored) && stored.length) return stored;
+  await setKey("budget_lines", BUDGET_LINES_SEED);
+  return BUDGET_LINES_SEED;
+}
+
 // ── Budget ───────────────────────────────────────────────────────────────────
-// One shared record. Typed per line; PMIX sums lines → channel; weekly is derived
-// on the dashboard. Fiscal and Monthly are independent; each has its own year set.
-//   fiscal/monthly -> year -> colKey(P01..P12 | 01..12) -> location -> line -> amount
+// One shared record. Typed per line (keyed by line id); PMIX sums lines → channel; weekly is
+// derived on the dashboard. Fiscal and Monthly are independent; each has its own year set.
+//   fiscal/monthly -> year -> colKey(P01..P12 | 01..12) -> location -> lineId -> amount
 export type BudgetLineMap = Record<string, number>;
 export type BudgetLocMap = Record<string, BudgetLineMap>;
 export type BudgetColMap = Record<string, BudgetLocMap>;
@@ -85,16 +114,19 @@ export async function getBudget(): Promise<BudgetConfig> {
 export async function setBudgetSlice(mode: "fiscal" | "monthly", year: string, cols: BudgetColMap): Promise<void> {
   if (mode !== "fiscal" && mode !== "monthly") throw new Error("Bad budget mode.");
   if (!/^\d{4}$/.test(year)) throw new Error("Bad budget year.");
+  // Validate line keys against the live line-list IDs (not names). ensureBudgetLines() also
+  // creates the shared list row on first save if it doesn't exist yet.
+  const idSet = new Set((await ensureBudgetLines()).map((l) => l.id));
   const clean: BudgetColMap = {};
   for (const [col, locs] of Object.entries(cols ?? {})) {
     const lc: BudgetLocMap = {};
     for (const [loc, lines] of Object.entries(locs ?? {})) {
       if (!(LOCATIONS as readonly string[]).includes(loc)) continue;
       const lm: BudgetLineMap = {};
-      for (const [line, amt] of Object.entries(lines ?? {})) {
-        if (!BUDGET_LINE_SET.has(line)) continue;
+      for (const [lineId, amt] of Object.entries(lines ?? {})) {
+        if (!idSet.has(lineId)) continue;
         const n = Math.round(Number(amt) * 100) / 100;
-        if (Number.isFinite(n) && n > 0) lm[line] = n;
+        if (Number.isFinite(n) && n > 0) lm[lineId] = n;
       }
       if (Object.keys(lm).length) lc[loc] = lm;
     }
