@@ -107,8 +107,10 @@ body{font-family:var(--fb);background:var(--bg);color:var(--ink);font-size:12px;
 .cc h3{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-bottom:10px}
 .cc-h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap}
 .cc-h h3{margin:0}
-.tw{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);overflow:clip;margin-bottom:10px}
-.tscroll{overflow:auto;max-height:calc(100vh - 330px)}
+/* overflow-x clipped (keeps the card tidy horizontally), overflow-y visible so a toolbar dropdown
+   (.drm) can open downward past a SHORT table instead of being cut off by the card. */
+.tw{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);overflow:clip visible;margin-bottom:10px}
+.tscroll{overflow:auto;max-height:calc(100vh - 330px);border-bottom-left-radius:var(--radius);border-bottom-right-radius:var(--radius)}
 .th2{padding:10px 14px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);flex-wrap:wrap;gap:8px}
 .th2 h3{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
 .th2 .tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
