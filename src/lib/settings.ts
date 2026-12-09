@@ -94,6 +94,57 @@ export async function ensureBudgetLines(): Promise<BudgetLineDef[]> {
   return BUDGET_LINES_SEED;
 }
 
+// Mint a URL-safe lowercase slug from a line name. Uniqueness is enforced by the caller.
+function slugifyLine(name: string): string {
+  return name.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+// Auto-add any Toast dining option that isn't mapped to a line yet, so a genuinely new/unmapped
+// option appears in the budget on its own — no manual step. ADDITIVE ONLY: it appends new lines
+// (minted slug id, no category — WBR owns that) and never renames, removes, reorders, or re-ids an
+// existing line, so nothing WBR relies on is disturbed. Returns the current list incl. any adds.
+// Quiet in the normal case (0 unmapped → no write).
+export async function syncBudgetLinesWithToast(): Promise<BudgetLineDef[]> {
+  const list = await ensureBudgetLines();
+  const unmapped = await getUnmappedToastDiningOptions(); // already excludes names already on the list
+  if (!unmapped.length) return list;
+  const taken = new Set(list.map((l) => l.id));
+  const haveName = new Set(list.map((l) => l.name.toLowerCase()));
+  const adds: BudgetLineDef[] = [];
+  for (const name of unmapped) {
+    if (haveName.has(name.toLowerCase())) continue;
+    const base = slugifyLine(name) || "line";
+    let id = base;
+    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+    taken.add(id); haveName.add(name.toLowerCase());
+    adds.push({ id, name }); // no category — appears under "New from Toast" until WBR maps it
+  }
+  if (!adds.length) return list;
+  const next = [...list, ...adds];
+  await setKey("budget_lines", next);
+  return next;
+}
+
+// Toast dining options (as PMIX sees them, via the channel crosswalk) that are NOT mapped to any
+// budget line yet — surfaced in admin so the owner can add a line (or map it in WBR). A line's own
+// name counts as "mapped". Returns [] if the detection tables aren't available, and 0 when
+// everything is mapped (the normal, quiet case) — it only lights up on a genuinely new Toast value.
+export async function getUnmappedToastDiningOptions(): Promise<string[]> {
+  try {
+    const lineNames = new Set((await getBudgetLines()).map((l) => l.name.toLowerCase()));
+    const r = await db().query<{ v: string }>(
+      `SELECT DISTINCT cc.source_value v
+         FROM output.channel_crosswalk cc
+        WHERE nullif(cc.source_value,'') IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM public.dining_options po WHERE lower(po.dining_option_name) = lower(cc.source_value))
+        ORDER BY 1`
+    );
+    return r.rows.map((x) => x.v).filter((v) => !lineNames.has(v.toLowerCase()));
+  } catch {
+    return []; // detection is best-effort; never break the admin page over it
+  }
+}
+
 // ── Budget ───────────────────────────────────────────────────────────────────
 // One shared record. Typed per line (keyed by line id); PMIX sums lines → channel; weekly is
 // derived on the dashboard. Fiscal and Monthly are independent; each has its own year set.

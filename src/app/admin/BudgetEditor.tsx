@@ -20,9 +20,11 @@ export default function BudgetEditor({
   locations: string[];
   action: (prev: ActionState, fd: FormData) => Promise<ActionState>;
 }) {
-  // Each cell is keyed by line.id (the fixed slug); the owner sees line.name. Category is owned
-  // by WBR, so use the line's category if WBR supplied one, else a local display-only fallback.
-  const catOf = (l: BudgetLineDef) => l.category ?? LOCAL_LINE_CATEGORY[l.id] ?? "Other";
+  // Each cell is keyed by line.id (the fixed slug); the owner sees line.name. Category is owned by
+  // WBR: use the line's category if WBR supplied one, else a local display-only fallback. Lines
+  // auto-added from a new/unmapped Toast dining option have neither, so they group at the bottom
+  // under a clear header until WBR maps them.
+  const catOf = (l: BudgetLineDef) => l.category ?? LOCAL_LINE_CATEGORY[l.id] ?? "New from Toast — map in WBR";
   const categories = [...new Set(lines.map(catOf))];
   const [res, formAction, pending] = useActionState(action, undefined);
   const [mode, setMode] = useState<Mode>("fiscal");
