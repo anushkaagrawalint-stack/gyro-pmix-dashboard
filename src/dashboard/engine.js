@@ -1050,15 +1050,16 @@ function vPayment(){
  var cardN=sm(card,function(r){return r.n;}),altN=sm(alt,function(r){return r.n;}),cardAmt=sm(card,function(r){return r.a;}),altAmt=sm(alt,function(r){return r.a;});
  var gross=amt+tip,payout=cardRev-refund-fee,net=gross-fee-refund,cardNet=cardRev-fee-refund,avgTicket=cnt?amt/cnt:0;
  /* vs-previous / vs-last-year comparables from the payments feed */
- var W=cmpWindows(),payAgg=function(s,e){var rr=DATA.pays.filter(function(r){var wd=payWin(r);return wd>=s&&wd<=e&&(!S.loc.length||S.loc.indexOf(r.loc)>=0)&&payStatusOk(r);}),p=rr.filter(function(r){return r.kind===0;}),rf=rr.filter(function(r){return r.kind===1;}),c=p.filter(function(r){return r.grp==='Card';}),al=p.filter(function(r){return r.grp==='Alt';}),a2=sm(p,function(r){return r.a;}),t2=sm(p,function(r){return r.t;}),f2=sm(p,function(r){return r.fee;}),rf2=sm(rf,function(r){return r.ref;}),cr=sm(c,function(r){return r.a+r.t;});return {cnt:sm(p,function(r){return r.n;}),gross:a2+t2,fee:f2,refund:rf2,cardRev:cr,altRev:sm(al,function(r){return r.a+r.t;}),avg:p.length?a2/sm(p,function(r){return r.n;}):0,net:a2+t2-f2-rf2,cardNet:cr-f2-rf2,payout:cr-rf2-f2};},pP=W.pOk?payAgg(W.pStart,W.pEnd):null,pL=W.lOk?payAgg(W.lStart,W.lEnd):null,pf2=function(x,k2){return x?x[k2]:null;};
+ var W=cmpWindows(),payAgg=function(s,e){var rr=DATA.pays.filter(function(r){var wd=payWin(r);return wd>=s&&wd<=e&&(!S.loc.length||S.loc.indexOf(r.loc)>=0)&&payStatusOk(r);}),p=rr.filter(function(r){return r.kind===0;}),rf=rr.filter(function(r){return r.kind===1;}),c=p.filter(function(r){return r.grp==='Card';}),al=p.filter(function(r){return r.grp==='Alt';}),a2=sm(p,function(r){return r.a;}),t2=sm(p,function(r){return r.t;}),f2=sm(p,function(r){return r.fee;}),rf2=sm(rf,function(r){return r.ref;}),cr=sm(c,function(r){return r.a+r.t;});return {cnt:sm(p,function(r){return r.n;}),gross:a2+t2,tip:t2,fee:f2,refund:rf2,cardRev:cr,altRev:sm(al,function(r){return r.a+r.t;}),avg:p.length?a2/sm(p,function(r){return r.n;}):0,net:a2+t2-f2-rf2,cardNet:cr-f2-rf2,payout:cr-rf2-f2};},pP=W.pOk?payAgg(W.pStart,W.pEnd):null,pL=W.lOk?payAgg(W.lStart,W.lEnd):null,pf2=function(x,k2){return x?x[k2]:null;};
  /* ── KPI grid (now the top of the tab; the old Payout overview cards duplicated Card / Fees / Refunded / Card Net, so they were removed) ── */
- var k='<div class="krow">'
+ var k='<div class="krow k6">'
   +kpi('a','Total Payments',fN(cnt),'captured transactions',dBadge2(cnt,pf2(pP,'cnt'),pf2(pL,'cnt')))
   +kpi('p','Card',f$(cardRev),fP(gross?cardRev/gross:0,1)+' of total · avg '+f$2(cardN?cardAmt/cardN:0),dBadge2(cardRev,pf2(pP,'cardRev'),pf2(pL,'cardRev')))
   +kpi('b','Alt Payments',f$(altRev),fP(gross?altRev/gross:0,1)+' of total · avg '+f$2(altN?altAmt/altN:0),dBadge2(altRev,pf2(pP,'altRev'),pf2(pL,'altRev')))
   +kpi('g','Avg Ticket',f$2(avgTicket),'amount ÷ payments',dBadge2(avgTicket,pf2(pP,'avg'),pf2(pL,'avg')))
-  +kpi('t','Amount + Tip',f$(gross),'gross charged, tip included',dBadge2(gross,pf2(pP,'gross'),pf2(pL,'gross')))
-  +'</div><div class="krow">'
+  +kpi('t','Amount + Tip',f$(gross),'amount '+f$(amt)+' + tip '+f$(tip),dBadge2(gross,pf2(pP,'gross'),pf2(pL,'gross')))
+  +kpi('pk','Tips',f$(tip),fP(gross?tip/gross:0,1)+' of amount+tip',dBadge2(tip,pf2(pP,'tip'),pf2(pL,'tip')))
+  +'</div><div class="krow k6">'
   +kpi('o','Fees',f$(fee),'processing fees',dBadge2(fee,pf2(pP,'fee'),pf2(pL,'fee'),{inv:1}))
   +kpi('o','Withholdings',f$2(0),'none')
   +kpi('r','Refunded',f$(refund),fN(refN)+' refund'+(refN===1?'':'s'),dBadge2(refund,pf2(pP,'refund'),pf2(pL,'refund'),{inv:1}))
