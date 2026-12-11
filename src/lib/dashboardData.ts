@@ -147,7 +147,15 @@ export async function getDashboardData(startParam?: string | null, endParam?: st
 }
 
 /** Modifier data for the given window — lazy-loaded (heavy) by /api/mods when a modifier view is opened. */
+// Cache the mods query result per date-window. The query is run and decoded EXACTLY as before — caching
+// only avoids re-running the same window. Toast syncs nightly, so a window is stable intra-day; a short TTL
+// keeps today's partial data fresh. Returns a SHALLOW COPY so the route's per-user location filter
+// (`mods.rows = mods.rows.filter(...)`) can't corrupt the cached entry.
+const _modsCache = new Map<string, { t: number; v: any }>();
+const MODS_TTL_MS = 15 * 60 * 1000;
 export async function getModsData(start: string, end: string) {
+  const _ck = start + "|" + end, _hit = _modsCache.get(_ck);
+  if (_hit && Date.now() - _hit.t < MODS_TTL_MS) return { ..._hit.v };
   const pool = db();
   const s = toInt(start), e = toInt(end);
   const mods = await pool.query(
@@ -174,7 +182,10 @@ export async function getModsData(start: string, end: string) {
       GROUP BY 1,2,3,4,5,6,7`, [s, e]);
   const md = { dates: new Indexer(), locs: new Indexer(), dining: new Indexer(), parents: new Indexer(), groups: new Indexer(), mods: new Indexer(), menus: new Indexer() };
   const rows = mods.rows.map((r) => [md.dates.idx(r.d), md.locs.idx(r.loc), md.dining.idx(r.dn), md.parents.idx(r.p), md.groups.idx(r.g), md.mods.idx(r.mo), r.q, Math.round(r.rev * 100) / 100, md.menus.idx(r.menu)]);
-  return { dates: md.dates.list, locs: md.locs.list, dining: md.dining.list, parents: md.parents.list, groups: md.groups.list, mods: md.mods.list, menus: md.menus.list, rows };
+  const out = { dates: md.dates.list, locs: md.locs.list, dining: md.dining.list, parents: md.parents.list, groups: md.groups.list, mods: md.mods.list, menus: md.menus.list, rows };
+  _modsCache.set(_ck, { t: Date.now(), v: out });
+  if (_modsCache.size > 4) { let ok = _ck, ot = Infinity; for (const [k, val] of _modsCache) if (val.t < ot) { ot = val.t; ok = k; } _modsCache.delete(ok); } // evict oldest window, cap ~4
+  return { ...out };
 }
 
 function attSql(kind: "c" | "i" | "x") {
