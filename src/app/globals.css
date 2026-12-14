@@ -121,6 +121,7 @@ tbody td,tfoot td{padding:7px 10px;border-bottom:1px solid var(--ln);font-size:1
 td.l{text-align:left}
 tbody td:first-child,tfoot td:first-child{text-align:left;position:sticky;left:0;z-index:1;background:var(--card);box-shadow:1px 0 0 0 var(--border)}
 tbody tr:hover{background:var(--s2)}tbody tr:hover td:first-child{background:var(--s2)}
+tbody tr.subrow td{background:var(--s2)}tbody tr.subrow td:first-child{background:var(--s2)}
 tfoot td{background:var(--as);font-weight:700;border-top:1px solid var(--border);position:sticky;bottom:0}
 tfoot td:first-child{background:var(--as)}
 .srch{padding:5px 10px;border-radius:6px;border:1px solid var(--border);font-size:11px;width:170px;font-family:inherit;outline:none}
