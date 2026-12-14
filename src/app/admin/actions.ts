@@ -86,7 +86,7 @@ function parseRows(formData: FormData): EditRows {
 // effective mapping (default where not customised), so without this a save would freeze every
 // default as an explicit override; skipping default-equal rows keeps the config lean and lets
 // future default changes still apply where the owner hasn't customised.
-function buildMap(sectionKey: string, rows: Record<string, { a: string; b: string }> | undefined, aKey: "channel" | "category") {
+function buildMap(sectionKey: string, rows: Record<string, { a: string; b: string }> | undefined, aKey: "channel" | "category" | "type") {
   const out: Record<string, { sub: string } & Record<string, string>> = {};
   for (const [value, e] of Object.entries(rows ?? {})) {
     const a = (e.a ?? "").trim();
@@ -108,6 +108,15 @@ export async function saveChannelsAction(_prev: ActionState, formData: FormData)
   revalidatePath("/admin");
   revalidatePath("/");
   return { ok: "Channel mapping saved." };
+}
+
+export async function saveModTypesAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await requireRole(["admin", "owner"]);
+  const rows = parseRows(formData);
+  await setGrouping({ modifierTypeByGroup: buildMap("modifierTypeByGroup", rows.modifierTypeByGroup, "type") as never });
+  revalidatePath("/admin");
+  revalidatePath("/");
+  return { ok: "Modifier type mapping saved." };
 }
 
 export async function saveCategoriesAction(_prev: ActionState, formData: FormData): Promise<ActionState> {

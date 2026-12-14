@@ -53,37 +53,38 @@ export async function getDashboardData(startParam?: string | null, endParam?: st
   const dataMin: string | null = lim.mn, dataMax: string | null = lim.mx;
   if (!dataMin || !dataMax) return { items: [], mods: emptyMods(), pays: [], att: emptyAtt(), meta: { min: null, max: null, start: null, end: null, asOf: null } };
 
-  // default window: year to date of the latest data
+  // Default window: the last 30 days of the latest data (matches the engine's default range). It is
+  // kept small on purpose — items now carry the dining-option dimension, so a wide default would be a
+  // heavy payload. Wider ranges are fetched on demand when the user changes the date range.
   let end = endParam && DATE_RE.test(endParam) ? endParam : dataMax;
-  const fy = await pool.query(`SELECT to_char(min(start_date),'YYYY-MM-DD') s FROM output.fiscal_calendar
-      WHERE fiscal_year = (SELECT fiscal_year FROM output.fiscal_calendar WHERE $1::date BETWEEN start_date AND end_date)`, [dataMax])
-    .then((r) => r.rows[0]?.s as string | null).catch(() => null);
-  let start = startParam && DATE_RE.test(startParam) ? startParam : fy || `${dataMax.slice(0, 4)}-01-01`;
   if (end > dataMax) end = dataMax;
+  const def30 = (() => { const d = new Date(end + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - 29); return d.toISOString().slice(0, 10); })();
+  let start = startParam && DATE_RE.test(startParam) ? startParam : def30;
   if (start < dataMin) start = dataMin;
   if (start > end) start = end;
   const s = toInt(start), e = toInt(end);
-  // Full data range (ints) — items / payments / attachment are fetched over ALL history, not just the display window,
-  // so the client has last-year rows for the vs-previous / vs-last-year badges on every KPI card.
+  // Full data range (ints) — the full-history comparison series (salesDaily, chanDaily, catDin) span
+  // all history so the vs-previous / vs-last-year badges work regardless of the (windowed) item fetch.
   const smin = toInt(dataMin), emax = toInt(dataMax);
   const ckey = `${start}|${end}|${dataMin}|${dataMax}`;
   const hit = _dashCache.get(ckey);
   if (hit && Date.now() - hit.t < DASH_TTL_MS) return { ...hit.v };
 
-  const [items, mods, pays, attC, attI, attX, asOf, hoursQ, salesDailyRes] = await Promise.all([
+  const [items, mods, pays, attC, attI, attX, asOf, hoursQ, salesDailyRes, chanDailyRes, catDinRes] = await Promise.all([
     // ---- items (output layer)
     pool.query(`
       SELECT to_char(a.business_date,'YYYY-MM-DD') d, a.store_location_id loc,
              coalesce(a.menu_name,'Open items') menu, CASE WHEN a.line_type='openItem' THEN 'Open Food' ELSE coalesce(a.menu_group_name,'(No menu group)') END grp,
              CASE WHEN a.line_type='openItem' THEN 'openItem' ELSE 'menuItem' END type,
              coalesce(a.item_name,'(unknown item)') item, coalesce(a.sales_category_name,'No Sales Category Assigned') sc,
+             coalesce(a.dining_option_name,'') dn,
              sum(a.qty_sold)::float8 q, sum(a.gross_amount)::float8 g, sum(a.discount_amount)::float8 disc, sum(a.refund_amount)::float8 ref,
              sum(a.void_amount)::float8 vd, sum(a.net_amount)::float8 n, sum(a.tax_amount)::float8 tax,
              sum(a.waste_qty)::float8 wq, sum(a.waste_amount)::float8 wa, sum(a.voided_gross_amount)::float8 vg, sum(a.voided_qty)::float8 vq,
              sum(a.qty_sold + a.voided_qty)::float8 qi, sum(a.gross_amount + a.voided_gross_amount)::float8 gi
         FROM output.agg_product_mix_daily a
        WHERE a.business_date BETWEEN $1::date AND $2::date AND a.line_type IN ('menuItem','openItem')
-       GROUP BY 1,2,3,4,5,6,7`, [dataMin, dataMax]),
+       GROUP BY 1,2,3,4,5,6,7,8`, [start, end]),
     // ---- modifiers: lazy-loaded on demand via getModsData() / /api/mods (heavy ~25MB; only Entree Mix, Channels-Modifiers, Loc-Compare-Modifiers need it), so it is NOT fetched on the initial dashboard load
     Promise.resolve({ rows: [] as Array<{ d: string; loc: string; dn: string; p: string; g: string; mo: string; menu: string; q: number; rev: number }> }),
     // ---- payments (captured, attributed to the sales day) + refunds (attributed to the day processed), for the Payout Overview / Payment Source view
@@ -127,10 +128,40 @@ export async function getDashboardData(startParam?: string | null, endParam?: st
        WHERE order_business_date BETWEEN $1 AND $2 AND NOT coalesce(is_order_voided,false) AND drv_hour_order_opened_at IS NOT NULL
        GROUP BY 1,2,3`, [s, e]),
     // ---- daily net sales over FULL history (NOT bounded to the selected window) — powers the vs-previous / vs-last-year comparison bars
-    pool.query(`SELECT to_char(business_date,'YYYY-MM-DD') d, store_location_id loc, sum(net_amount)::float8 net, sum(qty_sold)::float8 qty
+    pool.query(`SELECT to_char(business_date,'YYYY-MM-DD') d, store_location_id loc, sum(net_amount)::float8 net, sum(qty_sold)::float8 qty,
+             sum(gross_amount)::float8 gross, sum(discount_amount)::float8 disc, sum(refund_amount)::float8 refund
         FROM output.agg_product_mix_daily
        WHERE business_date BETWEEN $1::date AND $2::date AND line_type IN ('menuItem','openItem')
        GROUP BY 1,2`, [dataMin, dataMax]),
+    // ---- compact channel comparison series: net+qty by day / location / DINING OPTION over FULL
+    // history. Items are fetched windowed (small payload), so this tiny series (~28k rows) is what
+    // powers the channel cards' vs-previous / vs-last-year. Dining option is classified to a channel
+    // client-side via dnChan, so admin channelByDining overrides apply to the comparison too.
+    pool.query(`
+      SELECT to_char(business_date,'YYYY-MM-DD') d, store_location_id loc,
+             coalesce(dining_option_name,'') dn, sum(net_amount)::float8 net, sum(qty_sold)::float8 qty
+        FROM output.agg_product_mix_daily
+       WHERE business_date BETWEEN $1::date AND $2::date AND line_type IN ('menuItem','openItem')
+       GROUP BY 1,2,3`, [dataMin, dataMax]),
+    // ---- catering, UNIFIED by menu OR dining option, daily, over FULL history (sem layer).
+    // Catering moved from a dining option on the Dine In menu (pre mid-2026) onto dedicated catering
+    // menus (from mid-2026), so neither menu nor dining alone sees catering across both years. This
+    // union captures both, split in-house ('Catering') vs 3PD ('3PD Catering'), so the catering
+    // channel cards get a true vs-previous / vs-last-year. Used ONLY for those cards' comparison
+    // deltas — never added into any channel total — so there is no double counting.
+    pool.query(`
+      SELECT to_char(to_date(order_business_date::text,'YYYYMMDD'),'YYYY-MM-DD') d, store_location_id loc,
+             -- 3PD = third-party catering platforms: EZcater (either menu-name spelling or the Ez Cater
+             -- dining option) and DeliverThat. Everything else catering is in-house ('Catering').
+             CASE WHEN (dining_option_name ILIKE '%ez%cater%' OR dining_option_name ILIKE '%deliver%that%'
+                        OR menu_name IN ('NEW EZCATER Menu','EZCATER MENU')) THEN '3PD Catering' ELSE 'Catering' END chan,
+             sum(coalesce(drv_net_sales,0))::float8 net, sum(coalesce(item_quantity,0))::float8 qty
+        FROM sem.sem_order_items
+       WHERE row_type = 'item' AND drv_sales_status IS DISTINCT FROM 'VOIDED'
+         AND order_business_date BETWEEN $1 AND $2
+         AND (menu_name IN ('Gyro Republic - Catering Menu','NEW Catering Menu','NEW EZCATER Menu','EZCATER MENU')
+              OR dining_option_name ILIKE '%cater%' OR dining_option_name ILIKE '%deliver%that%')
+       GROUP BY 1,2,3`, [smin, emax]),
   ]);
   // fiscal calendar (4-4-5) from the output layer; the dashboard falls back to calendar months if it is not there yet
   const fiscal = await pool.query(`SELECT fiscal_year, period, quarter, to_char(start_date,'YYYY-MM-DD') s, to_char(end_date,'YYYY-MM-DD') e
@@ -141,18 +172,20 @@ export async function getDashboardData(startParam?: string | null, endParam?: st
   const modRows = mods.rows.map((r) => [md.dates.idx(r.d), md.locs.idx(r.loc), md.dining.idx(r.dn), md.parents.idx(r.p), md.groups.idx(r.g), md.mods.idx(r.mo), r.q, Math.round(r.rev * 100) / 100, md.menus.idx(r.menu)]);
 
   // encode attachment like the prototype's EMB_ATT
-  const at = { days: new Indexer(), locs: new Indexer(), menus: new Indexer(), items: new Indexer(), groups: new Indexer() };
-  const c = attC.rows.map((r) => [at.days.idx(r.d), at.locs.idx(r.loc), at.menus.idx(r.menu), r.n, r.dr, r.sd, r.sw, r.anyx, r.na]);
-  const i = attI.rows.map((r) => [at.days.idx(r.d), at.locs.idx(r.loc), at.menus.idx(r.menu), at.items.idx(r.item), at.groups.idx(r.grp), r.n, r.dr, r.sd, r.sw, r.anyx, r.na]);
-  const x = attX.rows.map((r: { d: string; loc: string; menu: string; item: string; grp: string; cat: string; checks: number }) => [at.days.idx(r.d), at.locs.idx(r.loc), at.menus.idx(r.menu), at.items.idx(r.item), at.groups.idx(r.grp), r.cat, r.checks]);
+  const at = { days: new Indexer(), locs: new Indexer(), menus: new Indexer(), items: new Indexer(), groups: new Indexer(), dining: new Indexer() };
+  const c = attC.rows.map((r) => [at.days.idx(r.d), at.locs.idx(r.loc), at.menus.idx(r.menu), r.n, r.dr, r.sd, r.sw, r.anyx, r.na, at.dining.idx(r.dn)]);
+  const i = attI.rows.map((r) => [at.days.idx(r.d), at.locs.idx(r.loc), at.menus.idx(r.menu), at.items.idx(r.item), at.groups.idx(r.grp), r.n, r.dr, r.sd, r.sw, r.anyx, r.na, at.dining.idx(r.dn)]);
+  const x = attX.rows.map((r: { d: string; loc: string; menu: string; dn: string; item: string; grp: string; cat: string; checks: number }) => [at.days.idx(r.d), at.locs.idx(r.loc), at.menus.idx(r.menu), at.items.idx(r.item), at.groups.idx(r.grp), r.cat, r.checks, at.dining.idx(r.dn)]);
 
   const out = {
     items: items.rows.map((r) => ({ ...r, tags: "[]" })),
     mods: { dates: md.dates.list, locs: md.locs.list, dining: md.dining.list, parents: md.parents.list, groups: md.groups.list, mods: md.mods.list, menus: md.menus.list, rows: modRows },
     pays: pays.rows.map((r) => [r.d, r.loc, r.grp, r.src, r.kind, r.n, Math.round(r.a * 100) / 100, Math.round(r.t * 100) / 100, Math.round(r.fee * 100) / 100, Math.round(r.ref * 100) / 100, r.st, r.pd]),
-    att: { days: at.days.list, locs: at.locs.list, menus: at.menus.list, items: at.items.list, groups: at.groups.list, c, i, x, roles: ROLES },
+    att: { days: at.days.list, locs: at.locs.list, menus: at.menus.list, items: at.items.list, groups: at.groups.list, dining: at.dining.list, c, i, x, roles: ROLES },
     hours: hoursQ.rows.map((r: { d: string; hr: number; loc: string; net: number }) => [r.d, r.hr, r.loc, Math.round(r.net)]),
-    salesDaily: salesDailyRes.rows.map((r: { d: string; loc: string; net: number; qty: number }) => [r.d, r.loc, Math.round(r.net * 100) / 100, Math.round(r.qty || 0)]),
+    salesDaily: salesDailyRes.rows.map((r: { d: string; loc: string; net: number; qty: number; gross: number; disc: number; refund: number }) => [r.d, r.loc, Math.round(r.net * 100) / 100, Math.round(r.qty || 0), Math.round(r.gross * 100) / 100, Math.round(r.disc * 100) / 100, Math.round(r.refund * 100) / 100]),
+    catDin: catDinRes.rows.map((r: { d: string; loc: string; chan: string; net: number; qty: number }) => [r.d, r.loc, r.chan, Math.round(r.net * 100) / 100, Math.round(r.qty || 0)]),
+    chanDaily: chanDailyRes.rows.map((r: { d: string; loc: string; dn: string; net: number; qty: number }) => [r.d, r.loc, r.dn, Math.round(r.net * 100) / 100, Math.round(r.qty || 0)]),
     meta: { min: dataMin, max: dataMax, start, end, asOf: asOf.rows[0]?.t ?? null, fiscal },
   };
   _dashCache.set(ckey, { t: Date.now(), v: out });
@@ -207,6 +240,7 @@ function attSql(kind: "c" | "i" | "x") {
     WITH l AS (
       SELECT store_location_id loc, check_id ck, to_char(to_date(order_business_date::text,'YYYYMMDD'),'YYYY-MM-DD') d,
              coalesce(oi.menu_name, mo.menu_name, '') menu, coalesce(oi.menu_item_name, oi.item_name, '') item, coalesce(oi.menu_group_name, mo.menu_group_name, '') grp,
+             coalesce(oi.dining_option_name,'') dn,
              item_id,
              CASE WHEN coalesce(oi.menu_group_name, mo.menu_group_name) = ANY($3) THEN 'main' WHEN coalesce(oi.menu_group_name, mo.menu_group_name) = ANY($4) THEN 'drink'
                   WHEN coalesce(oi.menu_group_name, mo.menu_group_name) = ANY($5) THEN 'side' WHEN coalesce(oi.menu_group_name, mo.menu_group_name) = ANY($6) THEN 'sweet' ELSE 'other' END role
@@ -217,26 +251,27 @@ function attSql(kind: "c" | "i" | "x") {
     ck AS (
       SELECT loc, ck, max((role='drink')::int) dr, max((role='side')::int) sd, max((role='sweet')::int) sw,
              count(DISTINCT item) FILTER (WHERE role IN ('drink','side','sweet'))::int na, -- distinct attach item NAMES on the check (items only) → name-level Overall
-             (array_agg(d ORDER BY menu, item_id) FILTER (WHERE role='main'))[1] d, (array_agg(menu ORDER BY menu, item_id) FILTER (WHERE role='main'))[1] menu
+             (array_agg(d ORDER BY menu, item_id) FILTER (WHERE role='main'))[1] d, (array_agg(menu ORDER BY menu, item_id) FILTER (WHERE role='main'))[1] menu,
+             (array_agg(dn ORDER BY menu, item_id) FILTER (WHERE role='main'))[1] dn
         FROM l GROUP BY 1,2 HAVING bool_or(role='main'))`;
   if (kind === "c")
     return base + `
-    SELECT d, loc, menu, count(*)::int n, sum(dr)::int dr, sum(sd)::int sd, sum(sw)::int sw, sum(greatest(dr,sd,sw))::int anyx, sum(na)::int na
-      FROM ck GROUP BY 1,2,3`;
+    SELECT d, loc, menu, dn, count(*)::int n, sum(dr)::int dr, sum(sd)::int sd, sum(sw)::int sw, sum(greatest(dr,sd,sw))::int anyx, sum(na)::int na
+      FROM ck GROUP BY 1,2,3,4`;
   if (kind === "x")
-    // every item (Main/Drink/Side/Sweet): count of main-checks that contain it, per date/location/menu — for the item×location pivot
+    // every item (Main/Drink/Side/Sweet): count of main-checks that contain it, per date/location/menu/dining — for the item×location pivot
     return base + `
-    SELECT l.d, l.loc, ck.menu, l.item, l.grp,
+    SELECT l.d, l.loc, ck.menu, ck.dn, l.item, l.grp,
            CASE WHEN l.role='main' THEN 'Main' WHEN l.role='drink' THEN 'Drink' WHEN l.role='side' THEN 'Side' ELSE 'Sweet' END cat,
            count(DISTINCT l.ck)::int checks
       FROM l JOIN ck ON ck.loc=l.loc AND ck.ck=l.ck
      WHERE l.role IN ('main','drink','side','sweet')
-     GROUP BY 1,2,3,4,5,6`;
+     GROUP BY 1,2,3,4,5,6,7`;
   return base + `,
     mi AS (SELECT DISTINCT loc, ck, d, menu, item, grp FROM l WHERE role='main')
-    SELECT mi.d, mi.loc, mi.menu, mi.item, mi.grp, count(*)::int n, sum(ck.dr)::int dr, sum(ck.sd)::int sd, sum(ck.sw)::int sw,
+    SELECT mi.d, mi.loc, mi.menu, ck.dn, mi.item, mi.grp, count(*)::int n, sum(ck.dr)::int dr, sum(ck.sd)::int sd, sum(ck.sw)::int sw,
            sum(greatest(ck.dr,ck.sd,ck.sw))::int anyx, sum(ck.na)::int na
-      FROM mi JOIN ck USING (loc, ck) GROUP BY 1,2,3,4,5`;
+      FROM mi JOIN ck USING (loc, ck) GROUP BY 1,2,3,4,5,6`;
 }
 
 const emptyMods = () => ({ dates: [], locs: [], dining: [], parents: [], groups: [], mods: [], menus: [], rows: [] });

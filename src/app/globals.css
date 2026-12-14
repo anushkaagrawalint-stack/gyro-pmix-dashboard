@@ -95,6 +95,7 @@ body{font-family:var(--fb);background:var(--bg);color:var(--ink);font-size:12px;
 .kc{background:var(--card);border-radius:var(--radius);padding:12px 15px;box-shadow:var(--shadow);border-left:3px solid transparent;min-width:0}
 .kc.a{border-left-color:var(--accent)}.kc.g{border-left-color:#10b981}.kc.b{border-left-color:var(--accent2)}.kc.p{border-left-color:#8b5cf6}.kc.pk{border-left-color:#ec4899}.kc.t{border-left-color:#14b8a6}.kc.o{border-left-color:#f59e0b}.kc.r{border-left-color:#dc2626}
 .kl{font-size:9px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:5px}
+.kinfo{font-size:9px;font-weight:700;opacity:.5;cursor:help;vertical-align:text-top}
 .kv{font-size:18px;font-weight:700;line-height:1}
 .kv-sm{font-size:13px;font-weight:700;margin-top:2px;line-height:1.25;overflow:hidden;text-overflow:ellipsis}
 .ks{font-size:10px;color:var(--muted);margin-top:3px}

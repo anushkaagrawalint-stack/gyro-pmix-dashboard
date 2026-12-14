@@ -3,18 +3,19 @@ import { requireRole, visibleUsers, canDeleteUser } from "@/lib/auth";
 import { listUsers } from "@/lib/users";
 import { getOpenLocations, getGrouping, getBudget, syncBudgetLinesWithToast } from "@/lib/settings";
 import { getToastDimensions } from "@/lib/toastDims";
-import { defaultChannelOfMenu, defaultChannelOfDining, defaultCategoryOfGroup } from "@/lib/groupingDefaults";
+import { defaultChannelOfMenu, defaultChannelOfDining, defaultCategoryOfGroup, defaultModTypeOfGroup } from "@/lib/groupingDefaults";
 import { LOCATIONS } from "@/lib/locations";
 import { logout } from "@/app/actions/auth";
-import { setOpenLocationsAction, saveChannelsAction, saveCategoriesAction, saveBudgetAction } from "./actions";
+import { setOpenLocationsAction, saveChannelsAction, saveCategoriesAction, saveModTypesAction, saveBudgetAction } from "./actions";
 import AddUserForm from "./AddUserForm";
 import UserRow from "./UserRow";
 import GroupingEditor from "./GroupingEditor";
 import AdminTabs from "./AdminTabs";
 import BudgetEditor from "./BudgetEditor";
 
-const CHAN_SUGGEST = ["In-store", "App & Website", "Delivery", "Catering", "3PD Catering", "Other"];
+const CHAN_SUGGEST = ["In-store", "App & Website", "Delivery", "Catering", "3PD Catering", "No channel"];
 const CAT_SUGGEST = ["Bowls", "Pita & Gyrito", "Sides", "Drinks", "Desserts", "Deals", "Catering", "Other"];
+const MODTYPE_SUGGEST = ["Protein", "Sauce", "Rice", "Toppings", "Hummus & pita", "Beverage", "Dessert & sides", "Add-ons", "Size & catering trays", "Other"];
 
 export const metadata = { title: "Admin · Gyro Republic" };
 
@@ -40,6 +41,9 @@ async function AdminBody() {
   };
   const catInit = {
     categoryByGroup: Object.fromEntries(dims.groups.map((gr) => [gr, { a: g.categoryByGroup[gr]?.category ?? defaultCategoryOfGroup(gr) }])),
+  };
+  const modTypeInit = {
+    modifierTypeByGroup: Object.fromEntries(dims.modGroups.map((mg) => [mg, { a: g.modifierTypeByGroup[mg]?.type ?? defaultModTypeOfGroup(mg) }])),
   };
 
   return (
@@ -105,6 +109,12 @@ async function AdminBody() {
                 note="Each row shows the category it currently maps to — your saved mapping, or the built-in default. Edit any value and Save to update; clear a field to fall back to the built-in default."
                 sections={[{ key: "categoryByGroup", label: "Menu groups", values: dims.groups }]}
                 initial={catInit} aLabel="Category" suggestions={CAT_SUGGEST} action={saveCategoriesAction}
+              />
+              <GroupingEditor
+                title="Modifier types"
+                note="Groups the ~98 Toast modifier groups into high-level types (used by the Modifiers views' “By type” grouping). Each row shows the type it currently maps to — your saved mapping, or the built-in default. Edit and Save to update; clear a field to fall back to the default; type a new value to create a new type."
+                sections={[{ key: "modifierTypeByGroup", label: "Modifier groups", values: dims.modGroups }]}
+                initial={modTypeInit} aLabel="Type" suggestions={MODTYPE_SUGGEST} action={saveModTypesAction}
               />
             </>
           ) },

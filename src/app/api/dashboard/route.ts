@@ -16,6 +16,11 @@ function filterByLocations(data: any, allowed: Set<string> | null) {
   if (Array.isArray(data.items)) out.items = data.items.filter((r: any) => ok(r.loc));
   if (Array.isArray(data.pays)) out.pays = data.pays.filter((p: any) => ok(p[1]));
   if (Array.isArray(data.hours)) out.hours = data.hours.filter((h: any) => ok(h[2]));
+  // Full-history comparison series: [date, loc, ...] — loc at index 1. Must be scoped too,
+  // otherwise a location-restricted manager's "all my locations" view leaks other stores.
+  if (Array.isArray(data.salesDaily)) out.salesDaily = data.salesDaily.filter((r: any) => ok(r[1]));
+  if (Array.isArray(data.catDin)) out.catDin = data.catDin.filter((r: any) => ok(r[1]));
+  if (Array.isArray(data.chanDaily)) out.chanDaily = data.chanDaily.filter((r: any) => ok(r[1]));
 
   if (data.mods?.rows) {
     const locs: string[] = data.mods.locs ?? [];

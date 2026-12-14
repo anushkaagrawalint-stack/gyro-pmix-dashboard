@@ -7,11 +7,13 @@ import { BUDGET_LINES } from "./budgetConfig";
 
 export type ChannelEntry = { channel: string; sub: string };
 export type CategoryEntry = { category: string; sub: string };
+export type ModTypeEntry = { type: string };
 
 export type GroupingConfig = {
   channelByMenu: Record<string, ChannelEntry>;
   channelByDining: Record<string, ChannelEntry>;
   categoryByGroup: Record<string, CategoryEntry>;
+  modifierTypeByGroup: Record<string, ModTypeEntry>;
 };
 
 export type AppSettings = {
@@ -19,7 +21,7 @@ export type AppSettings = {
   grouping: GroupingConfig;
 };
 
-const EMPTY_GROUPING: GroupingConfig = { channelByMenu: {}, channelByDining: {}, categoryByGroup: {} };
+const EMPTY_GROUPING: GroupingConfig = { channelByMenu: {}, channelByDining: {}, categoryByGroup: {}, modifierTypeByGroup: {} };
 
 let initPromise: Promise<void> | null = null;
 function ensureInit(): Promise<void> {
