@@ -32,6 +32,11 @@ class Indexer {
   }
 }
 
+// Per-data-state cache for the full-history dashboard payload (keyed by display window + data range).
+// Returned shallow-copied so the route's per-user location filter never mutates the cached object.
+const _dashCache = new Map<string, { t: number; v: any }>();
+const DASH_TTL_MS = 15 * 60 * 1000;
+
 export async function getDashboardData(startParam?: string | null, endParam?: string | null) {
   const pool = db();
 
@@ -58,6 +63,12 @@ export async function getDashboardData(startParam?: string | null, endParam?: st
   if (start < dataMin) start = dataMin;
   if (start > end) start = end;
   const s = toInt(start), e = toInt(end);
+  // Full data range (ints) — items / payments / attachment are fetched over ALL history, not just the display window,
+  // so the client has last-year rows for the vs-previous / vs-last-year badges on every KPI card.
+  const smin = toInt(dataMin), emax = toInt(dataMax);
+  const ckey = `${start}|${end}|${dataMin}|${dataMax}`;
+  const hit = _dashCache.get(ckey);
+  if (hit && Date.now() - hit.t < DASH_TTL_MS) return { ...hit.v };
 
   const [items, mods, pays, attC, attI, attX, asOf, hoursQ, salesDailyRes] = await Promise.all([
     // ---- items (output layer)
@@ -72,7 +83,7 @@ export async function getDashboardData(startParam?: string | null, endParam?: st
              sum(a.qty_sold + a.voided_qty)::float8 qi, sum(a.gross_amount + a.voided_gross_amount)::float8 gi
         FROM output.agg_product_mix_daily a
        WHERE a.business_date BETWEEN $1::date AND $2::date AND a.line_type IN ('menuItem','openItem')
-       GROUP BY 1,2,3,4,5,6,7`, [start, end]),
+       GROUP BY 1,2,3,4,5,6,7`, [dataMin, dataMax]),
     // ---- modifiers: lazy-loaded on demand via getModsData() / /api/mods (heavy ~25MB; only Entree Mix, Channels-Modifiers, Loc-Compare-Modifiers need it), so it is NOT fetched on the initial dashboard load
     Promise.resolve({ rows: [] as Array<{ d: string; loc: string; dn: string; p: string; g: string; mo: string; menu: string; q: number; rev: number }> }),
     // ---- payments (captured, attributed to the sales day) + refunds (attributed to the day processed), for the Payout Overview / Payment Source view
@@ -103,11 +114,11 @@ export async function getDashboardData(startParam?: string | null, endParam?: st
              to_char(to_date(payment_refund_business_date::text,'YYYYMMDD'),'YYYY-MM-DD') pd
         FROM sem.sem_order_payments
        WHERE coalesce(drv_refund_net,0) <> 0 AND payment_refund_business_date BETWEEN $1 AND $2
-       GROUP BY 1,2,3,4`, [s, e]),
+       GROUP BY 1,2,3,4`, [smin, emax]),
     // ---- attachment, check level: checks with a main item, and whether they also have a drink / side / sweet
-    pool.query(attSql("c"), [s, e, ROLES.main, ROLES.drink, ROLES.side, ROLES.sweet]),
-    pool.query(attSql("i"), [s, e, ROLES.main, ROLES.drink, ROLES.side, ROLES.sweet]),
-    pool.query(attSql("x"), [s, e, ROLES.main, ROLES.drink, ROLES.side, ROLES.sweet]),
+    pool.query(attSql("c"), [smin, emax, ROLES.main, ROLES.drink, ROLES.side, ROLES.sweet]),
+    pool.query(attSql("i"), [smin, emax, ROLES.main, ROLES.drink, ROLES.side, ROLES.sweet]),
+    pool.query(attSql("x"), [smin, emax, ROLES.main, ROLES.drink, ROLES.side, ROLES.sweet]),
     pool.query(`SELECT max(finished_at) t FROM raw.pipeline_runs WHERE status = 'success'`),
     // ---- hour-of-day net sales (for the Daily view's time-of-day breakdown); order-level, excludes voided orders
     pool.query(`SELECT to_char(to_date(order_business_date::text,'YYYYMMDD'),'YYYY-MM-DD') d, drv_hour_order_opened_at hr,
@@ -135,7 +146,7 @@ export async function getDashboardData(startParam?: string | null, endParam?: st
   const i = attI.rows.map((r) => [at.days.idx(r.d), at.locs.idx(r.loc), at.menus.idx(r.menu), at.items.idx(r.item), at.groups.idx(r.grp), r.n, r.dr, r.sd, r.sw, r.anyx, r.na]);
   const x = attX.rows.map((r: { d: string; loc: string; menu: string; item: string; grp: string; cat: string; checks: number }) => [at.days.idx(r.d), at.locs.idx(r.loc), at.menus.idx(r.menu), at.items.idx(r.item), at.groups.idx(r.grp), r.cat, r.checks]);
 
-  return {
+  const out = {
     items: items.rows.map((r) => ({ ...r, tags: "[]" })),
     mods: { dates: md.dates.list, locs: md.locs.list, dining: md.dining.list, parents: md.parents.list, groups: md.groups.list, mods: md.mods.list, menus: md.menus.list, rows: modRows },
     pays: pays.rows.map((r) => [r.d, r.loc, r.grp, r.src, r.kind, r.n, Math.round(r.a * 100) / 100, Math.round(r.t * 100) / 100, Math.round(r.fee * 100) / 100, Math.round(r.ref * 100) / 100, r.st, r.pd]),
@@ -144,6 +155,9 @@ export async function getDashboardData(startParam?: string | null, endParam?: st
     salesDaily: salesDailyRes.rows.map((r: { d: string; loc: string; net: number; qty: number }) => [r.d, r.loc, Math.round(r.net * 100) / 100, Math.round(r.qty || 0)]),
     meta: { min: dataMin, max: dataMax, start, end, asOf: asOf.rows[0]?.t ?? null, fiscal },
   };
+  _dashCache.set(ckey, { t: Date.now(), v: out });
+  if (_dashCache.size > 3) { let ok = ckey, ot = Infinity; for (const [k, val] of _dashCache) if (val.t < ot) { ot = val.t; ok = k; } _dashCache.delete(ok); }
+  return { ...out };
 }
 
 /** Modifier data for the given window — lazy-loaded (heavy) by /api/mods when a modifier view is opened. */

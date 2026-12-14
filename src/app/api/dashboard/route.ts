@@ -2,6 +2,9 @@ import { getDashboardData } from "@/lib/dashboardData";
 import { getCurrentUser } from "@/lib/auth";
 import { getOpenLocations, getGrouping } from "@/lib/settings";
 
+// Items / payments / attachment are now fetched over full history (for vs-last-year), so allow extra time on cold/heavy loads.
+export const maxDuration = 60;
+
 // Keep only rows belonging to the allowed locations. Managers get their granted
 // subset; admin/owner (allowed === null) get everything. Filtering happens on the
 // server so restricted data never reaches the client.
