@@ -50,8 +50,8 @@ export const BUDGET_LINE_ID_SET = new Set(BUDGET_LINES.map((l) => l.id));
 export const LOCAL_LINE_CATEGORY: Record<string, string> = Object.fromEntries(BUDGET_LINES.map((l) => [l.id, l.category]));
 export const BUDGET_CATEGORIES = ["Takeout and Instore", "Delivery", "Catering", "Others"];
 
-export const FISCAL_YEARS = ["2026", "2025"];
-export const CALENDAR_YEARS = ["2026", "2025"];
+export const FISCAL_YEARS = ["2027", "2026", "2025"];
+export const CALENDAR_YEARS = ["2027", "2026", "2025"];
 
 // Column keys per mode: fiscal = P01..P12, monthly = 01..12 (Jan..Dec)
 export const FISCAL_PERIODS = Array.from({ length: 12 }, (_, i) => "P" + String(i + 1).padStart(2, "0"));
