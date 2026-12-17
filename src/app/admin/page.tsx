@@ -98,10 +98,14 @@ async function AdminBody() {
           ) },
           { id: "grouping", label: "Grouping", panel: (
             <>
+              {/* Channel is now classified by dining option, so the menu→channel editor is hidden.
+                  To restore it, add back `{ key: "channelByMenu", label: "Menus", values: dims.menus }`
+                  as the first section below. The engine still reads channelByMenu via chanOf for the
+                  Menu dropdown grouping + Entree Mix, falling back to built-in defaults meanwhile. */}
               <GroupingEditor
                 title="Channels"
-                note="Each row shows the channel it currently maps to — your saved mapping, or the built-in default the dashboard is built with. Edit any value and Save to update; clear a field to fall back to the built-in default. The same channel on multiple rows merges them (e.g. both dine-in menus → In-store)."
-                sections={[{ key: "channelByMenu", label: "Menus", values: dims.menus }, { key: "channelByDining", label: "Dining options", values: dims.dining }]}
+                note="Each row shows the channel it currently maps to — your saved mapping, or the built-in default the dashboard is built with. Edit any value and Save to update; clear a field to fall back to the built-in default. The same channel on multiple rows merges them (e.g. App Pickup + Curbside → In-store)."
+                sections={[{ key: "channelByDining", label: "Dining options", values: dims.dining }]}
                 initial={chInit} aLabel="Channel" suggestions={CHAN_SUGGEST} action={saveChannelsAction}
               />
               <GroupingEditor
