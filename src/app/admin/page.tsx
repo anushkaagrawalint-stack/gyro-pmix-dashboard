@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { requireRole, visibleUsers, canDeleteUser } from "@/lib/auth";
-import { listUsers } from "@/lib/users";
+import { listUsers, listUserPasswords } from "@/lib/users";
 import { getOpenLocations, getGrouping, getBudget, syncBudgetLinesWithToast } from "@/lib/settings";
 import { getToastDimensions } from "@/lib/toastDims";
 import { defaultChannelOfMenu, defaultChannelOfDining, defaultCategoryOfGroup, defaultModTypeOfGroup } from "@/lib/groupingDefaults";
@@ -30,6 +30,8 @@ export default function AdminPage() {
 async function AdminBody() {
   const viewer = await requireRole(["admin", "owner"]);
   const users = visibleUsers(viewer, await listUsers());
+  // Stored passwords are decrypted for the admin viewer ONLY (never fetched for owners).
+  const pwView = viewer.role === "admin" ? await listUserPasswords() : null;
   const open = await getOpenLocations();
   const [dims, g, budget, budgetLines] = await Promise.all([getToastDimensions(), getGrouping(), getBudget(), syncBudgetLinesWithToast()]);
   const budgetLocations = (open.length ? open : [...LOCATIONS]).filter((l) => (LOCATIONS as readonly string[]).includes(l));
@@ -87,7 +89,7 @@ async function AdminBody() {
                     </thead>
                     <tbody>
                       {users.map((u) => (
-                        <UserRow key={u.id} user={u} you={u.id === viewer.id} canEdit={u.role !== "admin"} canDelete={canDeleteUser(viewer, u)} locations={LOCATIONS} />
+                        <UserRow key={u.id} user={u} you={u.id === viewer.id} canEdit={u.role !== "admin"} canDelete={canDeleteUser(viewer, u)} canResetPw={viewer.role === "admin"} password={pwView ? (pwView[u.id] ?? null) : undefined} locations={LOCATIONS} />
                       ))}
                     </tbody>
                   </table>

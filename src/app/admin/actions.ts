@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireRole } from "@/lib/auth";
 import { canDeleteUser } from "@/lib/auth";
-import { createUser, deleteUser, setManagerLocations, updateUser, listUsers, findById, type Role } from "@/lib/users";
+import { createUser, deleteUser, setManagerLocations, updateUser, setUserPassword, listUsers, findById, type Role } from "@/lib/users";
 import { setOpenLocations, setGrouping, setBudgetSlice, type BudgetColMap } from "@/lib/settings";
 import { defaultForSection } from "@/lib/groupingDefaults";
 import { LOCATIONS } from "@/lib/locations";
@@ -76,6 +76,24 @@ export async function updateUserAction(_prev: ActionState, formData: FormData): 
   }
   revalidatePath("/admin");
   return { ok: "Saved." };
+}
+
+// Admin-only password reset for any account (incl. the admin account, which the normal Edit form
+// refuses). Only the password changes; it also stores the admin-viewable encrypted copy.
+export async function resetPasswordAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  await requireRole(["admin"]);
+  const id = String(formData.get("id") ?? "");
+  const password = String(formData.get("password") ?? "");
+  const target = await findById(id);
+  if (!target) return { error: "User not found." };
+  if (password.length < 4) return { error: "Password must be at least 4 characters." };
+  try {
+    await setUserPassword(id, password);
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Could not update the password." };
+  }
+  revalidatePath("/admin");
+  return { ok: "Password updated." };
 }
 
 type EditRows = Record<string, Record<string, { a: string; b: string }>>;

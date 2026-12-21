@@ -43,6 +43,38 @@ function verifyHash(password: string, salt: string, hash: string): boolean {
   return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
 }
 
+// ── reversible password-at-rest (admin-view feature) ──────────────────────────
+// The hash above is still the source of truth for LOGIN. Separately, we keep an
+// AES-256-GCM encrypted copy so an admin can view the password in the panel. It is
+// encrypted at rest (keyed off SESSION_SECRET) so a bare DB dump does not expose it,
+// but it IS recoverable by the app — a deliberate security trade-off the owner chose.
+let encKeyCache: Buffer | null = null;
+function encKey(): Buffer {
+  if (!encKeyCache) {
+    const s = process.env.SESSION_SECRET;
+    const secret = s && s.length >= 16 ? s : "dev-insecure-session-secret-change-me";
+    encKeyCache = crypto.scryptSync(secret, "gyro-pw-enc-v1", 32);
+  }
+  return encKeyCache;
+}
+function encPw(password: string): string {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv("aes-256-gcm", encKey(), iv);
+  const ct = Buffer.concat([c.update(password, "utf8"), c.final()]);
+  return Buffer.concat([iv, c.getAuthTag(), ct]).toString("base64");
+}
+function decPw(enc: string | null | undefined): string | null {
+  if (!enc) return null;
+  try {
+    const b = Buffer.from(enc, "base64");
+    const d = crypto.createDecipheriv("aes-256-gcm", encKey(), b.subarray(0, 12));
+    d.setAuthTag(b.subarray(12, 28));
+    return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString("utf8");
+  } catch {
+    return null; // unreadable (e.g. SESSION_SECRET changed since it was stored)
+  }
+}
+
 // ── one-time create-if-missing + seed (idempotent) ──
 let initPromise: Promise<void> | null = null;
 function ensureInit(): Promise<void> {
@@ -66,6 +98,8 @@ async function doInit(): Promise<void> {
   )`);
   // one account per email (prevents duplicate seeds under concurrency)
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_uidx ON public.users (lower(user_email))`).catch(() => {});
+  // encrypted-at-rest password copy for the admin-view feature (nullable; old rows stay null)
+  await pool.query(`ALTER TABLE public.users ADD COLUMN IF NOT EXISTS password_enc text`).catch(() => {});
   const seed = [
     { email: "admin@kutlerri.ai", name: "Admin", role: "admin", pw: "admin@123", locs: [...LOCATIONS] },
     { email: "owner@kutlerri.ai", name: "Owner", role: "owner", pw: "owner@123", locs: [...LOCATIONS] },
@@ -75,11 +109,19 @@ async function doInit(): Promise<void> {
   for (const s of seed) {
     const { salt, hash } = makeHash(s.pw);
     await pool.query(
-      `INSERT INTO public.users (u_id, user_name, user_email, password_salt, password_hash, location, access, last_update, user_created)
-       SELECT $1,$2,$3,$4,$5,$6,$7,now(),now()
+      `INSERT INTO public.users (u_id, user_name, user_email, password_salt, password_hash, password_enc, location, access, last_update, user_created)
+       SELECT $1,$2,$3,$4,$5,$6,$7,$8,now(),now()
        WHERE NOT EXISTS (SELECT 1 FROM public.users WHERE lower(user_email)=lower($3))`,
-      [crypto.randomUUID(), s.name, s.email, salt, hash, s.locs, toDbAccess(s.role as Role)]
+      [crypto.randomUUID(), s.name, s.email, salt, hash, encPw(s.pw), s.locs, toDbAccess(s.role as Role)]
     ).catch(() => {});
+    // Backfill the viewable copy for an existing seed account ONLY if its password is still the
+    // default (hash matches) and no copy is stored yet — never overwrites a changed password.
+    const ex = await pool.query<{ password_salt: string; password_hash: string; password_enc: string | null }>(
+      `SELECT password_salt, password_hash, password_enc FROM public.users WHERE lower(user_email)=lower($1)`, [s.email]
+    ).then((r) => r.rows[0]).catch(() => undefined);
+    if (ex && !ex.password_enc && verifyHash(s.pw, ex.password_salt, ex.password_hash)) {
+      await pool.query(`UPDATE public.users SET password_enc=$2 WHERE lower(user_email)=lower($1)`, [s.email, encPw(s.pw)]).catch(() => {});
+    }
   }
 }
 
@@ -121,11 +163,20 @@ export async function createUser(input: {
   if (input.role === "manager" && locs.length === 0) throw new Error("A store manager must have at least one location.");
   const { salt, hash } = makeHash(input.password);
   const r = await query<Row>(
-    `INSERT INTO public.users (u_id, user_name, user_email, password_salt, password_hash, location, access, last_update, user_created)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,now(),now()) RETURNING *`,
-    [crypto.randomUUID(), input.name.trim() || email, email, salt, hash, locs, toDbAccess(input.role)]
+    `INSERT INTO public.users (u_id, user_name, user_email, password_salt, password_hash, password_enc, location, access, last_update, user_created)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now(),now()) RETURNING *`,
+    [crypto.randomUUID(), input.name.trim() || email, email, salt, hash, encPw(input.password), locs, toDbAccess(input.role)]
   );
   return toPublic(r[0]);
+}
+
+// id -> plaintext password (decrypted), for the admin-only view. null where no copy exists
+// (old accounts whose password was never set/reset since this feature was added).
+export async function listUserPasswords(): Promise<Record<string, string | null>> {
+  const rows = await query<{ u_id: string; password_enc: string | null }>(`SELECT u_id, password_enc FROM public.users`);
+  const out: Record<string, string | null> = {};
+  for (const r of rows) out[r.u_id] = decPw(r.password_enc);
+  return out;
 }
 
 export async function deleteUser(id: string): Promise<void> {
@@ -133,6 +184,15 @@ export async function deleteUser(id: string): Promise<void> {
   if (!r[0]) throw new Error("User not found.");
   if (toAppRole(r[0].access) === "admin") throw new Error("The admin account cannot be deleted.");
   await query(`DELETE FROM public.users WHERE u_id=$1`, [id]);
+}
+
+// Password-only reset. Unlike updateUser, this is allowed for the admin account too — the admin
+// panel gates it to admin viewers + internal accounts. Touches only salt/hash.
+export async function setUserPassword(id: string, password: string): Promise<void> {
+  const r = await query<Row>(`SELECT u_id FROM public.users WHERE u_id=$1`, [id]);
+  if (!r[0]) throw new Error("User not found.");
+  const { salt, hash } = makeHash(password);
+  await query(`UPDATE public.users SET password_salt=$2, password_hash=$3, password_enc=$4, last_update=now() WHERE u_id=$1`, [id, salt, hash, encPw(password)]);
 }
 
 export async function setManagerLocations(id: string, locations: string[]): Promise<void> {
@@ -168,8 +228,8 @@ export async function updateUser(
   if (patch.password) {
     const { salt, hash } = makeHash(patch.password);
     const r = await query<Row>(
-      `UPDATE public.users SET user_name=$2, user_email=$3, access=$4, password_salt=$5, password_hash=$6, location=$7, last_update=now() WHERE u_id=$1 RETURNING *`,
-      [id, name, email, toDbAccess(role), salt, hash, locations]
+      `UPDATE public.users SET user_name=$2, user_email=$3, access=$4, password_salt=$5, password_hash=$6, password_enc=$8, location=$7, last_update=now() WHERE u_id=$1 RETURNING *`,
+      [id, name, email, toDbAccess(role), salt, hash, locations, encPw(patch.password)]
     );
     return toPublic(r[0]);
   }

@@ -50,10 +50,15 @@ export async function requireRole(roles: Role[]): Promise<PublicUser> {
 
 // ── authorization rules ──
 
-// Admin is invisible to owner and manager.
+// Internal Kutlerri accounts (@kutlerri.ai) are staff/vendor logins — only admin may see them.
+export function isInternalEmail(email: string): boolean {
+  return email.trim().toLowerCase().endsWith("@kutlerri.ai");
+}
+
+// Admin is invisible to owner and manager; so is every @kutlerri.ai account.
 export function visibleUsers(viewer: PublicUser, all: PublicUser[]): PublicUser[] {
   if (viewer.role === "admin") return all;
-  return all.filter((u) => u.role !== "admin");
+  return all.filter((u) => u.role !== "admin" && !isInternalEmail(u.email));
 }
 
 // Who may open the admin panel at all.
