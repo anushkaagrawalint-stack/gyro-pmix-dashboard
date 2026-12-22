@@ -1,5 +1,6 @@
 import { ATTACHMENT_DETAIL_COLUMNS, getAttachmentDetail } from "@/lib/attachmentDetail";
 import { getCurrentUser } from "@/lib/auth";
+import { isLocationScoped } from "@/lib/roles";
 import { getOpenLocations } from "@/lib/settings";
 
 // GET /api/attachment-detail?start=YYYY-MM-DD&end=YYYY-MM-DD[&modifiers=1][&format=csv]
@@ -15,7 +16,7 @@ export async function GET(request: Request) {
     let rows = await getAttachmentDetail(start, end, searchParams.get("modifiers") === "1");
     // Closed locations excluded for everyone; managers further limited to their granted set.
     const open = await getOpenLocations();
-    const allowed = new Set(user.role === "manager" ? user.locations.filter((l) => open.includes(l)) : open);
+    const allowed = new Set(isLocationScoped(user.role) ? user.locations.filter((l) => open.includes(l)) : open);
     rows = rows.filter((r) => allowed.has(String(r.location)));
     if (searchParams.get("format") === "csv") {
       const esc = (v: unknown) => (v === null || v === undefined ? "" : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));

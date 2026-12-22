@@ -1,9 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireRole } from "@/lib/auth";
-import { canDeleteUser } from "@/lib/auth";
+import { headers } from "next/headers";
+import { requireRole, canDeleteUser, canEditUser } from "@/lib/auth";
+import { assignableRoles, isLocationScoped, roleLabel } from "@/lib/roles";
 import { createUser, deleteUser, setManagerLocations, updateUser, setUserPassword, listUsers, findById, type Role } from "@/lib/users";
+import { sendEmail } from "@/lib/email";
 import { setOpenLocations, setGrouping, setBudgetSlice, type BudgetColMap } from "@/lib/settings";
 import { defaultForSection } from "@/lib/groupingDefaults";
 import { LOCATIONS } from "@/lib/locations";
@@ -11,7 +13,7 @@ import { LOCATIONS } from "@/lib/locations";
 export type ActionState = { error?: string; ok?: string } | undefined;
 
 export async function createUserAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  const viewer = await requireRole(["admin", "owner"]);
+  const viewer = await requireRole(["admin", "super_admin"]);
 
   const name = String(formData.get("name") ?? "").trim();
   const email = String(formData.get("email") ?? "").trim();
@@ -19,7 +21,7 @@ export async function createUserAction(_prev: ActionState, formData: FormData): 
   const password = String(formData.get("password") ?? "");
   const locations = formData.getAll("locations").map(String).filter((l) => (LOCATIONS as readonly string[]).includes(l));
 
-  if (role !== "owner" && role !== "manager") return { error: "Choose a role (Owner or Manager)." };
+  if (!assignableRoles(viewer.role).includes(role)) return { error: "You can't assign that role." };
   if (!email.includes("@")) return { error: "Enter a valid email." };
   if (password.length < 4) return { error: "Password must be at least 4 characters." };
 
@@ -28,36 +30,58 @@ export async function createUserAction(_prev: ActionState, formData: FormData): 
   } catch (e) {
     return { error: e instanceof Error ? e.message : "Could not create the user." };
   }
+  // Email the new user their login details (best-effort — never blocks creation).
+  const sent = await emailNewUserCredentials({ email, name, role, password }).catch(() => false);
   revalidatePath("/admin");
-  return { ok: `${role === "owner" ? "Owner" : "Manager"} ${email} added.` };
+  return { ok: `${email} added.${sent ? " Login details emailed." : ""}` };
+}
+
+// Welcome email with the user's login (email + the password just set). Returns whether it was sent.
+async function emailNewUserCredentials(u: { email: string; name: string; role: Role; password: string }): Promise<boolean> {
+  const h = await headers();
+  const host = h.get("x-forwarded-host") || h.get("host");
+  const proto = h.get("x-forwarded-proto") || "https";
+  const loginUrl = host ? `${proto}://${host}/login` : null;
+  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
+  const text = `Hi ${u.name || u.email},\n\nAn account has been created for you on the Gyro Republic Product Mix dashboard (${roleLabel(u.role)}).\n\n`
+    + `Email: ${u.email}\nPassword: ${u.password}\n\n`
+    + (loginUrl ? `Sign in: ${loginUrl}\n\n` : "")
+    + `You can change your password anytime via "Forgot password?" on the sign-in page.`;
+  const html = `<p>Hi ${esc(u.name || u.email)},</p>`
+    + `<p>An account has been created for you on the Gyro Republic Product Mix dashboard (<b>${esc(roleLabel(u.role))}</b>).</p>`
+    + `<p><b>Email:</b> ${esc(u.email)}<br/><b>Password:</b> ${esc(u.password)}</p>`
+    + (loginUrl ? `<p><a href="${loginUrl}">Sign in</a></p>` : "")
+    + `<p>You can change your password anytime via “Forgot password?” on the sign-in page.</p>`;
+  const r = await sendEmail({ to: u.email, subject: "Your Gyro Republic dashboard account", text, html, idempotencyKey: `welcome:${u.email.toLowerCase()}:${Date.now()}` });
+  return r.ok;
 }
 
 export async function deleteUserAction(formData: FormData): Promise<void> {
-  const viewer = await requireRole(["admin", "owner"]);
+  const viewer = await requireRole(["admin", "super_admin"]);
   const id = String(formData.get("id") ?? "");
   const target = await findById(id);
   if (!target) return;
-  if (!canDeleteUser(viewer, target)) return; // silently ignore disallowed (e.g. admin / self)
+  if (!canDeleteUser(viewer, target)) return; // silently ignore disallowed (e.g. admin / self / super admin)
   await deleteUser(id);
   revalidatePath("/admin");
 }
 
 export async function setLocationsAction(formData: FormData): Promise<void> {
-  await requireRole(["admin", "owner"]);
+  const viewer = await requireRole(["admin", "super_admin"]);
   const id = String(formData.get("id") ?? "");
   const target = await findById(id);
-  if (!target || target.role !== "manager") return;
+  if (!target || !isLocationScoped(target.role) || !canEditUser(viewer, target)) return;
   const locations = formData.getAll("locations").map(String);
   await setManagerLocations(id, locations);
   revalidatePath("/admin");
 }
 
 export async function updateUserAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  await requireRole(["admin", "owner"]);
+  const viewer = await requireRole(["admin", "super_admin"]);
   const id = String(formData.get("id") ?? "");
   const target = await findById(id);
   if (!target) return { error: "User not found." };
-  if (target.role === "admin") return { error: "The admin account cannot be edited." };
+  if (!canEditUser(viewer, target)) return { error: "You can't edit this account." };
 
   const name = String(formData.get("name") ?? "").trim();
   const email = String(formData.get("email") ?? "").trim();
@@ -65,7 +89,7 @@ export async function updateUserAction(_prev: ActionState, formData: FormData): 
   const password = String(formData.get("password") ?? "");
   const locations = formData.getAll("locations").map(String).filter((l) => (LOCATIONS as readonly string[]).includes(l));
 
-  if (role !== "owner" && role !== "manager") return { error: "Role must be Owner or Manager." };
+  if (!assignableRoles(viewer.role).includes(role)) return { error: "You can't assign that role." };
   if (email && !email.includes("@")) return { error: "Enter a valid email." };
   if (password && password.length < 4) return { error: "Password must be at least 4 characters." };
 
@@ -117,7 +141,7 @@ function buildMap(sectionKey: string, rows: Record<string, { a: string; b: strin
 }
 
 export async function saveChannelsAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  await requireRole(["admin", "owner"]);
+  await requireRole(["admin"]);
   const rows = parseRows(formData);
   await setGrouping({
     channelByMenu: buildMap("channelByMenu", rows.channelByMenu, "channel") as never,
@@ -129,7 +153,7 @@ export async function saveChannelsAction(_prev: ActionState, formData: FormData)
 }
 
 export async function saveModTypesAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  await requireRole(["admin", "owner"]);
+  await requireRole(["admin"]);
   const rows = parseRows(formData);
   await setGrouping({ modifierTypeByGroup: buildMap("modifierTypeByGroup", rows.modifierTypeByGroup, "type") as never });
   revalidatePath("/admin");
@@ -138,7 +162,7 @@ export async function saveModTypesAction(_prev: ActionState, formData: FormData)
 }
 
 export async function saveCategoriesAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  await requireRole(["admin", "owner"]);
+  await requireRole(["admin"]);
   const rows = parseRows(formData);
   await setGrouping({ categoryByGroup: buildMap("categoryByGroup", rows.categoryByGroup, "category") as never });
   revalidatePath("/admin");
@@ -147,7 +171,7 @@ export async function saveCategoriesAction(_prev: ActionState, formData: FormDat
 }
 
 export async function saveBudgetAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  await requireRole(["admin", "owner"]);
+  await requireRole(["admin", "super_admin", "corporate_admin"]);
   const mode = String(formData.get("mode") ?? "") as "fiscal" | "monthly";
   const year = String(formData.get("year") ?? "");
   if (mode !== "fiscal" && mode !== "monthly") return { error: "Pick Fiscal or Monthly." };
@@ -165,7 +189,7 @@ export async function saveBudgetAction(_prev: ActionState, formData: FormData): 
 }
 
 export async function setOpenLocationsAction(formData: FormData): Promise<void> {
-  await requireRole(["admin", "owner"]);
+  await requireRole(["admin", "super_admin"]);
   const locations = formData.getAll("open").map(String);
   await setOpenLocations(locations);
   revalidatePath("/admin");

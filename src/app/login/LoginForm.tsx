@@ -43,6 +43,8 @@ export default function LoginForm({ next }: { next: string }) {
           {pending ? "Signing in…" : "Sign in"}
         </button>
 
+        <a href="/forgot" style={{ display: "block", textAlign: "center", fontSize: 12, color: "var(--mu)", textDecoration: "none", marginTop: 14 }}>Forgot password?</a>
+
         <div style={{ marginTop: 22, paddingTop: 16, borderTop: "1px solid var(--ln)", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
           <span style={{ fontSize: 11, color: "var(--mu)" }}>Powered by</span>
           {/* eslint-disable-next-line @next/next/no-img-element */}

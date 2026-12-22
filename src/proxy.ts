@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, verifyToken } from "./lib/session";
 
 // Public paths that never require a session.
-const PUBLIC = ["/login"];
+const PUBLIC = ["/login", "/forgot"];
 
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;

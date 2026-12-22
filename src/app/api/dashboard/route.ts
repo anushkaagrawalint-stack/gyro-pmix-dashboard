@@ -1,5 +1,6 @@
 import { getDashboardData } from "@/lib/dashboardData";
 import { getCurrentUser } from "@/lib/auth";
+import { isLocationScoped } from "@/lib/roles";
 import { getOpenLocations, getGrouping } from "@/lib/settings";
 
 // Items / payments / attachment are now fetched over full history (for vs-last-year), so allow extra time on cold/heavy loads.
@@ -48,7 +49,7 @@ export async function GET(request: Request) {
     const data = await getDashboardData(searchParams.get("start"), searchParams.get("end"));
     // Closed locations are excluded for everyone; managers are further limited to their granted set.
     const open = await getOpenLocations();
-    const allowed = new Set(user.role === "manager" ? user.locations.filter((l) => open.includes(l)) : open);
+    const allowed = new Set(isLocationScoped(user.role) ? user.locations.filter((l) => open.includes(l)) : open);
     const out = filterByLocations(data, allowed);
     out.config = await getGrouping(); // admin/owner channel & category overrides
     return Response.json(out, {

@@ -1,5 +1,6 @@
 import { getModsData } from "@/lib/dashboardData";
 import { getCurrentUser } from "@/lib/auth";
+import { isLocationScoped } from "@/lib/roles";
 import { getOpenLocations } from "@/lib/settings";
 
 export const maxDuration = 60; // the mods query is heavy (~15-20s)
@@ -16,7 +17,7 @@ export async function GET(request: Request) {
     const mods = await getModsData(start, end);
     // Closed locations excluded for everyone; managers further limited to their granted set.
     const open = await getOpenLocations();
-    const allowed = new Set(user.role === "manager" ? user.locations.filter((l) => open.includes(l)) : open);
+    const allowed = new Set(isLocationScoped(user.role) ? user.locations.filter((l) => open.includes(l)) : open);
     if (mods?.rows) {
       const locs: string[] = mods.locs ?? [];
       mods.rows = mods.rows.filter((row: any) => allowed.has(locs[row[1]]));

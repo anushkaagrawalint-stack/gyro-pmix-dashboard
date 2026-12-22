@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ROLE_LABELS, type Role } from "@/lib/roles";
 
 type Props = {
-  user: { name: string; email: string; role: "admin" | "owner" | "manager" };
+  user: { name: string; email: string; role: Role };
   canAdmin: boolean;
 };
 
@@ -26,7 +27,7 @@ export default function DashboardClient({ user, canAdmin }: Props) {
         // user name + role for the sidebar footer (where Sign out now lives)
         (window as unknown as { __gyroUser?: { name: string; role: string } }).__gyroUser = {
           name: user.name,
-          role: user.role === "manager" ? "Store Manager" : user.role[0].toUpperCase() + user.role.slice(1),
+          role: ROLE_LABELS[user.role] ?? user.role,
         };
         startDashboard(data);
         setStatus("ready");

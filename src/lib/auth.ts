@@ -2,7 +2,14 @@ import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { SESSION_COOKIE, SESSION_TTL_SECONDS, signToken, verifyToken, type SessionPayload } from "./session";
-import { findById, type PublicUser, type Role } from "./users";
+import { findById, type PublicUser } from "./users";
+import { canManageUsers, canViewSecrets, type Role } from "./roles";
+
+// Re-export the pure capability helpers so server modules can keep importing them from "@/lib/auth".
+export {
+  canAccessAdminPanel, canManageUsers, canEditMappings, canEditBudget,
+  canEditStoreLocations, canViewSecrets, isLocationScoped, assignableRoles, roleLabel, ROLE_LABELS,
+} from "./roles";
 
 // ── cookie management ──
 export async function setSessionCookie(user: PublicUser): Promise<void> {
@@ -50,34 +57,31 @@ export async function requireRole(roles: Role[]): Promise<PublicUser> {
 
 // ── authorization rules ──
 
-// Internal Kutlerri accounts (@kutlerri.ai) are staff/vendor logins — only admin may see them.
+// Internal Kutlerri accounts (@kutlerri.ai) are staff/vendor logins — only the Kutlerri Admin may see them.
 export function isInternalEmail(email: string): boolean {
   return email.trim().toLowerCase().endsWith("@kutlerri.ai");
 }
 
-// Admin is invisible to owner and manager; so is every @kutlerri.ai account.
+// The Kutlerri Admin account, and every @kutlerri.ai account, are visible only to a Kutlerri Admin viewer.
 export function visibleUsers(viewer: PublicUser, all: PublicUser[]): PublicUser[] {
-  if (viewer.role === "admin") return all;
+  if (canViewSecrets(viewer.role)) return all; // Kutlerri Admin
   return all.filter((u) => u.role !== "admin" && !isInternalEmail(u.email));
 }
 
-// Who may open the admin panel at all.
-export function canAccessAdminPanel(role: Role): boolean {
-  return role === "admin" || role === "owner";
+// May this viewer edit this target in the panel? The Kutlerri Admin account is never editable here,
+// and only a Kutlerri Admin may edit a Super Admin.
+export function canEditUser(viewer: PublicUser, target: PublicUser): boolean {
+  if (!canManageUsers(viewer.role)) return false;
+  if (target.role === "admin") return false;
+  if (target.role === "super_admin" && viewer.role !== "admin") return false;
+  return true;
 }
 
-// Owner may add owners + managers; admin may too. Nobody adds another admin via the panel.
-export function canCreateUsers(role: Role): boolean {
-  return role === "admin" || role === "owner";
-}
-
-// Owner may delete anyone except admin (and never sees admin). Admin may delete non-admins.
+// Delete rules: never the Kutlerri Admin, never yourself; only a Kutlerri Admin may delete a Super Admin.
 export function canDeleteUser(viewer: PublicUser, target: PublicUser): boolean {
-  if (target.role === "admin") return false; // admin is never deletable
-  if (viewer.id === target.id) return false; // don't delete yourself
-  return viewer.role === "admin" || viewer.role === "owner";
-}
-
-export function canEditManagerLocations(role: Role): boolean {
-  return role === "admin" || role === "owner";
+  if (target.role === "admin") return false;
+  if (viewer.id === target.id) return false;
+  if (!canManageUsers(viewer.role)) return false;
+  if (target.role === "super_admin" && viewer.role !== "admin") return false;
+  return true;
 }

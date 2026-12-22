@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import { db } from "./db";
 import { LOCATIONS } from "./locations";
+import { type Role, isLocationScoped } from "./roles";
+export type { Role };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // User store — the existing public.users table in Neon:
@@ -9,8 +11,6 @@ import { LOCATIONS } from "./locations";
 // Seeds the 3 dummy users on first use if the table is empty. Works on Vercel
 // (no file writes). Function signatures match the previous store.
 // ─────────────────────────────────────────────────────────────────────────────
-
-export type Role = "admin" | "owner" | "manager";
 
 export type User = {
   id: string;
@@ -23,12 +23,15 @@ export type User = {
 };
 export type PublicUser = User;
 
-// The DB's public.users.access uses "store_manager" (CHECK constraint); the app uses "manager".
+// App role == DB access value 1:1 now. Legacy rows (pre-Dec-2026) used "owner"/"store_manager";
+// doInit() migrates them, and toAppRole maps any that slip through until it runs.
 function toDbAccess(role: Role): string {
-  return role === "manager" ? "store_manager" : role;
+  return role;
 }
 function toAppRole(access: string): Role {
-  return access === "store_manager" ? "manager" : (access as Role);
+  if (access === "owner") return "super_admin";
+  if (access === "store_manager") return "franchise_manager";
+  return access as Role;
 }
 
 // ── password hashing (scrypt; salt + hash stored in separate columns) ──
@@ -45,14 +48,20 @@ function verifyHash(password: string, salt: string, hash: string): boolean {
 
 // ── reversible password-at-rest (admin-view feature) ──────────────────────────
 // The hash above is still the source of truth for LOGIN. Separately, we keep an
-// AES-256-GCM encrypted copy so an admin can view the password in the panel. It is
-// encrypted at rest (keyed off SESSION_SECRET) so a bare DB dump does not expose it,
-// but it IS recoverable by the app — a deliberate security trade-off the owner chose.
+// AES-256-GCM encrypted copy so a Kutlerri Admin can view the password in the panel.
+// The vault key is PASSWORD_VAULT_KEY (PMIX-local; independent of WBR's own vault) — it
+// falls back to SESSION_SECRET, then a dev default, so existing copies stay readable if
+// PASSWORD_VAULT_KEY is unset. The copy IS recoverable by the app holding the key — a
+// deliberate trade-off the owner chose (matches WBR's approach). NOTE: setting
+// PASSWORD_VAULT_KEY to a NEW value makes copies written under the old key unreadable
+// (they show "reset to capture" until the password is next set/reset); set it to the
+// current SESSION_SECRET value for zero disruption, or rotate intentionally.
 let encKeyCache: Buffer | null = null;
 function encKey(): Buffer {
   if (!encKeyCache) {
+    const v = process.env.PASSWORD_VAULT_KEY;
     const s = process.env.SESSION_SECRET;
-    const secret = s && s.length >= 16 ? s : "dev-insecure-session-secret-change-me";
+    const secret = v && v.length >= 16 ? v : (s && s.length >= 16 ? s : "dev-insecure-session-secret-change-me");
     encKeyCache = crypto.scryptSync(secret, "gyro-pw-enc-v1", 32);
   }
   return encKeyCache;
@@ -100,10 +109,20 @@ async function doInit(): Promise<void> {
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_uidx ON public.users (lower(user_email))`).catch(() => {});
   // encrypted-at-rest password copy for the admin-view feature (nullable; old rows stay null)
   await pool.query(`ALTER TABLE public.users ADD COLUMN IF NOT EXISTS password_enc text`).catch(() => {});
+  // ── role-model migration (Dec 2026): owner -> super_admin, store_manager -> franchise_manager;
+  //    plus the new corporate_admin / general_manager roles. Drop whatever CHECK constraint restricts
+  //    "access" (it forbids the new values), migrate existing rows, then add the updated constraint.
+  const cons = await pool.query<{ conname: string }>(
+    `SELECT conname FROM pg_constraint WHERE conrelid='public.users'::regclass AND contype='c' AND pg_get_constraintdef(oid) ILIKE '%access%'`
+  ).then((r) => r.rows).catch(() => []);
+  for (const c of cons) await pool.query(`ALTER TABLE public.users DROP CONSTRAINT IF EXISTS "${c.conname}"`).catch(() => {});
+  await pool.query(`UPDATE public.users SET access='super_admin' WHERE access='owner'`).catch(() => {});
+  await pool.query(`UPDATE public.users SET access='franchise_manager' WHERE access='store_manager'`).catch(() => {});
+  await pool.query(`ALTER TABLE public.users ADD CONSTRAINT users_access_chk CHECK (access IN ('admin','super_admin','corporate_admin','franchise_manager','general_manager'))`).catch(() => {});
   const seed = [
-    { email: "admin@kutlerri.ai", name: "Admin", role: "admin", pw: "admin@123", locs: [...LOCATIONS] },
-    { email: "owner@kutlerri.ai", name: "Owner", role: "owner", pw: "owner@123", locs: [...LOCATIONS] },
-    { email: "manager@kutlerri.ai", name: "Store Manager", role: "manager", pw: "manager@123", locs: ["Fondren", "Richmond", "Katy"] },
+    { email: "admin@kutlerri.ai", name: "Kutlerri Admin", role: "admin", pw: "admin@123", locs: [...LOCATIONS] },
+    { email: "owner@kutlerri.ai", name: "Super Admin", role: "super_admin", pw: "owner@123", locs: [...LOCATIONS] },
+    { email: "manager@kutlerri.ai", name: "Franchise Manager", role: "franchise_manager", pw: "manager@123", locs: ["Fondren", "Richmond", "Katy"] },
   ];
   // idempotent: add only the seed users that aren't present yet
   for (const s of seed) {
@@ -146,21 +165,29 @@ export async function findById(id: string): Promise<PublicUser | null> {
   return r[0] ? toPublic(r[0]) : null;
 }
 export async function verifyCredentials(email: string, password: string): Promise<PublicUser | null> {
-  const r = await query<Row>(`SELECT * FROM public.users WHERE lower(user_email)=lower($1)`, [email.trim()]);
-  if (!r[0] || !verifyHash(password, r[0].password_salt, r[0].password_hash)) return null;
-  await db().query(`UPDATE public.users SET last_login=now() WHERE u_id=$1`, [r[0].u_id]).catch(() => {});
-  return toPublic(r[0]);
+  const r = await query<Row & { password_enc: string | null }>(`SELECT * FROM public.users WHERE lower(user_email)=lower($1)`, [email.trim()]);
+  const row = r[0];
+  if (!row || !verifyHash(password, row.password_salt, row.password_hash)) return null;
+  // Capture-on-login (WBR-style): we hold the real password here only to verify it. If the
+  // admin-viewable copy is missing or no longer decrypts to this password, (re)seal it now — so a
+  // Kutlerri Admin ends up able to see EVERY active user, not only ones created/reset in-app.
+  if (decPw(row.password_enc) !== password) {
+    await db().query(`UPDATE public.users SET password_enc=$2 WHERE u_id=$1`, [row.u_id, encPw(password)]).catch(() => {});
+  }
+  await db().query(`UPDATE public.users SET last_login=now() WHERE u_id=$1`, [row.u_id]).catch(() => {});
+  return toPublic(row);
 }
 
 // ── writes ──
 export async function createUser(input: {
-  email: string; name: string; role: Exclude<Role, "admin">; password: string; locations?: string[]; createdBy: string;
+  // The action layer restricts which roles a viewer may actually assign (assignableRoles).
+  email: string; name: string; role: Role; password: string; locations?: string[]; createdBy: string;
 }): Promise<PublicUser> {
   const email = input.email.trim().toLowerCase();
   const dup = await query<{ u_id: string }>(`SELECT u_id FROM public.users WHERE lower(user_email)=$1`, [email]);
   if (dup[0]) throw new Error("A user with that email already exists.");
-  const locs = input.role === "manager" ? (input.locations ?? []).filter((l) => (LOCATIONS as readonly string[]).includes(l)) : [...LOCATIONS];
-  if (input.role === "manager" && locs.length === 0) throw new Error("A store manager must have at least one location.");
+  const locs = isLocationScoped(input.role) ? (input.locations ?? []).filter((l) => (LOCATIONS as readonly string[]).includes(l)) : [...LOCATIONS];
+  if (isLocationScoped(input.role) && locs.length === 0) throw new Error("This manager must have at least one location.");
   const { salt, hash } = makeHash(input.password);
   const r = await query<Row>(
     `INSERT INTO public.users (u_id, user_name, user_email, password_salt, password_hash, password_enc, location, access, last_update, user_created)
@@ -198,15 +225,15 @@ export async function setUserPassword(id: string, password: string): Promise<voi
 export async function setManagerLocations(id: string, locations: string[]): Promise<void> {
   const r = await query<Row>(`SELECT access FROM public.users WHERE u_id=$1`, [id]);
   if (!r[0]) throw new Error("User not found.");
-  if (toAppRole(r[0].access) !== "manager") throw new Error("Only managers have per-location access.");
+  if (!isLocationScoped(toAppRole(r[0].access))) throw new Error("Only Franchise/General Managers have per-location access.");
   const locs = locations.filter((l) => (LOCATIONS as readonly string[]).includes(l));
-  if (locs.length === 0) throw new Error("A store manager must have at least one location.");
+  if (locs.length === 0) throw new Error("This manager must have at least one location.");
   await query(`UPDATE public.users SET location=$2, last_update=now() WHERE u_id=$1`, [id, locs]);
 }
 
 export async function updateUser(
   id: string,
-  patch: { name?: string; email?: string; role?: Exclude<Role, "admin">; password?: string; locations?: string[] }
+  patch: { name?: string; email?: string; role?: Role; password?: string; locations?: string[] }
 ): Promise<PublicUser> {
   const cur = (await query<Row>(`SELECT * FROM public.users WHERE u_id=$1`, [id]))[0];
   if (!cur) throw new Error("User not found.");
@@ -221,9 +248,9 @@ export async function updateUser(
       if (dup[0]) throw new Error("A user with that email already exists.");
     }
   }
-  const role: Role = patch.role === "owner" || patch.role === "manager" ? patch.role : toAppRole(cur.access);
-  const locations = role === "owner" ? [...LOCATIONS] : (patch.locations ? patch.locations.filter((l) => (LOCATIONS as readonly string[]).includes(l)) : cur.location);
-  if (role === "manager" && locations.length === 0) throw new Error("A store manager must have at least one location.");
+  const role: Role = patch.role ?? toAppRole(cur.access);
+  const locations = !isLocationScoped(role) ? [...LOCATIONS] : (patch.locations ? patch.locations.filter((l) => (LOCATIONS as readonly string[]).includes(l)) : cur.location);
+  if (isLocationScoped(role) && locations.length === 0) throw new Error("This manager must have at least one location.");
 
   if (patch.password) {
     const { salt, hash } = makeHash(patch.password);
