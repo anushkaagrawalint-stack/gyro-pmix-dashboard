@@ -16,10 +16,10 @@ export function proxy(req: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  // Already signed in but on the login page → send to the dashboard.
-  if (session && isPublic) {
-    return NextResponse.redirect(new URL("/", req.nextUrl));
-  }
+  // Note: we deliberately do NOT auto-redirect a signed-in visitor away from /login.
+  // The sign-in page must always be reachable so a new user who opens their welcome
+  // link on a browser with someone else's cached session can still sign in as themselves
+  // (logging in replaces the cookie). The only auto-redirect is unauthenticated → /login.
 
   return NextResponse.next();
 }
