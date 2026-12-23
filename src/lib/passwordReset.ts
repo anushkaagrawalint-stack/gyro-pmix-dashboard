@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { db } from "./db";
 import { setUserPassword } from "./users";
 import { sendEmail } from "./email";
+import { brandEmail, escHtml, BRAND } from "./emailTemplate";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Forgot-password email OTP. A 6-digit code is emailed, stored only as a hash,
@@ -81,9 +82,12 @@ export async function requestReset(email: string): Promise<void> {
 
   const subject = "Your Gyro Republic password reset code";
   const text = `Hi ${u.user_name || ""},\n\nYour password reset code is: ${code}\n\nIt expires in ${CODE_TTL_MIN} minutes. If you didn't request this, you can ignore this email.`;
-  const html = `<p>Hi ${escapeHtml(u.user_name || "")},</p><p>Your password reset code is:</p>`
-    + `<p style="font-size:24px;font-weight:700;letter-spacing:3px">${code}</p>`
-    + `<p>It expires in ${CODE_TTL_MIN} minutes. If you didn't request this, you can ignore this email.</p>`;
+  const bodyHtml =
+    `<p style="margin:0 0 14px">Hi ${escHtml(u.user_name || "")},</p>`
+    + `<p style="margin:0 0 16px">Use this code to reset your Product Mix dashboard password:</p>`
+    + `<div style="display:inline-block;background:${BRAND.bg};border:1px solid ${BRAND.line};border-radius:12px;padding:14px 26px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:30px;font-weight:800;letter-spacing:8px;color:${BRAND.ink};margin:0 0 18px">${code}</div>`
+    + `<p style="margin:0;color:${BRAND.muted};font-size:14px">It expires in ${CODE_TTL_MIN} minutes.</p>`;
+  const html = brandEmail({ bodyHtml, footerHtml: "If you didn’t request this, you can safely ignore this email — your password won’t change." });
   // idempotency key = this reset row's id, so a retried send can't duplicate the email
   await sendEmail({ to: u.user_email, subject, text, html, idempotencyKey: resetId });
 }
@@ -113,8 +117,4 @@ export async function verifyReset(email: string, code: string, newPassword: stri
   await setUserPassword(row.user_id, newPassword);
   await pool.query(`UPDATE public.password_resets SET used_at=now() WHERE id=$1`, [row.id]).catch(() => {});
   return { ok: true };
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
 }

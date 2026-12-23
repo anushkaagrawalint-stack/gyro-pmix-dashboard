@@ -11,8 +11,7 @@ import { defaultChannelOfMenu, defaultChannelOfDining, defaultCategoryOfGroup, d
 import { LOCATIONS } from "@/lib/locations";
 import { logout } from "@/app/actions/auth";
 import { setOpenLocationsAction, saveChannelsAction, saveCategoriesAction, saveModTypesAction, saveBudgetAction } from "./actions";
-import AddUserForm from "./AddUserForm";
-import UserRow from "./UserRow";
+import UsersManager from "./UsersManager";
 import GroupingEditor from "./GroupingEditor";
 import AdminTabs from "./AdminTabs";
 import BudgetEditor from "./BudgetEditor";
@@ -67,29 +66,15 @@ async function AdminBody() {
   }
 
   if (roleCan.users) {
+    const userRows = users.map((u) => ({
+      id: u.id, name: u.name, email: u.email, role: u.role, locations: u.locations,
+      you: u.id === viewer.id,
+      canEdit: canEditUser(viewer, u),
+      canDelete: canDeleteUser(viewer, u),
+      password: roleCan.secrets ? (pwView ? (pwView[u.id] ?? null) : null) : undefined,
+    }));
     tabs.push({ id: "users", label: "Users", panel: (
-      <>
-        <section style={card}>
-          <h3 style={h3}>Users</h3>
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
-              <thead>
-                <tr style={{ textAlign: "left", color: "var(--mu)", fontSize: 12, textTransform: "uppercase", letterSpacing: ".04em" }}>
-                  <th style={th}>Name</th><th style={th}>Email</th><th style={th}>Role</th><th style={th}>Locations</th><th style={{ ...th, textAlign: "right" }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u) => (
-                  <UserRow key={u.id} user={u} you={u.id === viewer.id}
-                    canEdit={canEditUser(viewer, u)} canDelete={canDeleteUser(viewer, u)} canResetPw={roleCan.secrets}
-                    password={pwView ? (pwView[u.id] ?? null) : undefined} roles={assignable} locations={LOCATIONS} />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-        <AddUserForm roles={assignable} locations={LOCATIONS} />
-      </>
+      <UsersManager rows={userRows} roles={assignable} locations={LOCATIONS} canResetPw={roleCan.secrets} />
     ) });
   }
 
@@ -159,7 +144,6 @@ async function AdminBody() {
 const card: React.CSSProperties = { background: "var(--sf)", border: "1px solid var(--ln)", borderRadius: 10, padding: 15 };
 const h3: React.CSSProperties = { fontSize: 15.5, fontWeight: 700, margin: "0 0 4px" };
 const note: React.CSSProperties = { fontSize: 12.5, color: "var(--mu)", margin: "0 0 12px" };
-const th: React.CSSProperties = { padding: "0 10px 7px" };
 const navLink: React.CSSProperties = { fontSize: 12.5, fontWeight: 600, color: "var(--ink)", textDecoration: "none", background: "transparent", border: "1px solid var(--ln)", borderRadius: 7, padding: "5px 11px", cursor: "pointer" };
 const chk: React.CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13.5, color: "var(--ink)", background: "var(--bg)", border: "1px solid var(--ln)", borderRadius: 7, padding: "6px 11px", cursor: "pointer" };
 const saveBtn: React.CSSProperties = { fontSize: 13, fontWeight: 700, color: "#fff", background: "var(--ac)", border: "none", borderRadius: 7, padding: "8px 15px", cursor: "pointer" };

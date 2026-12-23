@@ -4,37 +4,14 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { requireRole, canDeleteUser, canEditUser } from "@/lib/auth";
 import { assignableRoles, isLocationScoped, roleLabel } from "@/lib/roles";
-import { createUser, deleteUser, setManagerLocations, updateUser, setUserPassword, listUsers, findById, type Role } from "@/lib/users";
+import { createUser, deleteUser, updateUser, setUserPassword, listUsers, findById, type Role, type PublicUser } from "@/lib/users";
 import { sendEmail } from "@/lib/email";
+import { brandEmail, emailButton, escHtml, BRAND } from "@/lib/emailTemplate";
 import { setOpenLocations, setGrouping, setBudgetSlice, type BudgetColMap } from "@/lib/settings";
 import { defaultForSection } from "@/lib/groupingDefaults";
 import { LOCATIONS } from "@/lib/locations";
 
 export type ActionState = { error?: string; ok?: string } | undefined;
-
-export async function createUserAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  const viewer = await requireRole(["admin", "super_admin"]);
-
-  const name = String(formData.get("name") ?? "").trim();
-  const email = String(formData.get("email") ?? "").trim();
-  const role = String(formData.get("role") ?? "") as Role;
-  const password = String(formData.get("password") ?? "");
-  const locations = formData.getAll("locations").map(String).filter((l) => (LOCATIONS as readonly string[]).includes(l));
-
-  if (!assignableRoles(viewer.role).includes(role)) return { error: "You can't assign that role." };
-  if (!email.includes("@")) return { error: "Enter a valid email." };
-  if (password.length < 4) return { error: "Password must be at least 4 characters." };
-
-  try {
-    await createUser({ email, name, role, password, locations, createdBy: viewer.id });
-  } catch (e) {
-    return { error: e instanceof Error ? e.message : "Could not create the user." };
-  }
-  // Email the new user their login details (best-effort — never blocks creation).
-  const sent = await emailNewUserCredentials({ email, name, role, password }).catch(() => false);
-  revalidatePath("/admin");
-  return { ok: `${email} added.${sent ? " Login details emailed." : ""}` };
-}
 
 // Welcome email with the user's login (email + the password just set). Returns whether it was sent.
 async function emailNewUserCredentials(u: { email: string; name: string; role: Role; password: string }): Promise<boolean> {
@@ -42,82 +19,122 @@ async function emailNewUserCredentials(u: { email: string; name: string; role: R
   const host = h.get("x-forwarded-host") || h.get("host");
   const proto = h.get("x-forwarded-proto") || "https";
   const loginUrl = host ? `${proto}://${host}/login` : null;
-  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
-  const text = `Hi ${u.name || u.email},\n\nAn account has been created for you on the Gyro Republic Product Mix dashboard (${roleLabel(u.role)}).\n\n`
+  const text = `Hi ${u.name || u.email},\n\nAn account was created for you on the Product Mix dashboard (${roleLabel(u.role)}). Here are your sign-in details:\n\n`
     + `Email: ${u.email}\nPassword: ${u.password}\n\n`
     + (loginUrl ? `Sign in: ${loginUrl}\n\n` : "")
-    + `You can change your password anytime via "Forgot password?" on the sign-in page.`;
-  const html = `<p>Hi ${esc(u.name || u.email)},</p>`
-    + `<p>An account has been created for you on the Gyro Republic Product Mix dashboard (<b>${esc(roleLabel(u.role))}</b>).</p>`
-    + `<p><b>Email:</b> ${esc(u.email)}<br/><b>Password:</b> ${esc(u.password)}</p>`
-    + (loginUrl ? `<p><a href="${loginUrl}">Sign in</a></p>` : "")
-    + `<p>You can change your password anytime via “Forgot password?” on the sign-in page.</p>`;
-  const r = await sendEmail({ to: u.email, subject: "Your Gyro Republic dashboard account", text, html, idempotencyKey: `welcome:${u.email.toLowerCase()}:${Date.now()}` });
+    + `Please keep these details private. You can change your password anytime via "Forgot password?" on the sign-in page.`;
+  const html = welcomeEmailHtml({ name: u.name || u.email, email: u.email, password: u.password, role: roleLabel(u.role), loginUrl });
+  const r = await sendEmail({ to: u.email, subject: "Your Gyro Republic Product Mix account", text, html, idempotencyKey: `welcome:${u.email.toLowerCase()}:${Date.now()}` });
   return r.ok;
 }
 
-export async function deleteUserAction(formData: FormData): Promise<void> {
-  const viewer = await requireRole(["admin", "super_admin"]);
-  const id = String(formData.get("id") ?? "");
-  const target = await findById(id);
-  if (!target) return;
-  if (!canDeleteUser(viewer, target)) return; // silently ignore disallowed (e.g. admin / self / super admin)
-  await deleteUser(id);
-  revalidatePath("/admin");
+// Branded welcome template — mirrors the WBR layout via the shared email shell.
+function welcomeEmailHtml(d: { name: string; email: string; password: string; role: string; loginUrl: string | null }): string {
+  const bodyHtml =
+    `<p style="margin:0 0 14px">Hi ${escHtml(d.name)},</p>`
+    + `<p style="margin:0 0 20px">An account was created for you on the Product Mix dashboard (<b>${escHtml(d.role)}</b>). Here are your sign-in details:</p>`
+    + `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 22px">`
+    + `<tr><td style="color:${BRAND.muted};font-size:15px;padding:0 24px 10px 0">Email</td>`
+    + `<td style="padding:0 0 10px"><a href="mailto:${escHtml(d.email)}" style="color:${BRAND.button};font-weight:700;text-decoration:underline">${escHtml(d.email)}</a></td></tr>`
+    + `<tr><td style="color:${BRAND.muted};font-size:15px;padding:0 24px 0 0">Password</td>`
+    + `<td style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:15px;font-weight:700;color:${BRAND.ink}">${escHtml(d.password)}</td></tr>`
+    + `</table>`
+    + `<div style="padding:4px 0 2px">${emailButton("Sign in", d.loginUrl)}</div>`;
+  return brandEmail({ bodyHtml, footerHtml: "Please keep these details private. You can change your password anytime via “Forgot password?” on the sign-in page." });
 }
 
-export async function setLocationsAction(formData: FormData): Promise<void> {
-  const viewer = await requireRole(["admin", "super_admin"]);
-  const id = String(formData.get("id") ?? "");
-  const target = await findById(id);
-  if (!target || !isLocationScoped(target.role) || !canEditUser(viewer, target)) return;
-  const locations = formData.getAll("locations").map(String);
-  await setManagerLocations(id, locations);
-  revalidatePath("/admin");
+// ─────────────────────────────────────────────────────────────────────────────
+// Batch + inline user editing — NO full-page reload. These return the updated row
+// so the client patches its list in place (they deliberately skip revalidatePath).
+// Every permission guard is still enforced server-side on every single call.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type RowUser = {
+  id: string; name: string; email: string; role: Role; locations: string[];
+  you: boolean; canEdit: boolean; canDelete: boolean;
+};
+export type UserPatch = { id: string; name: string; email: string; role: Role; password?: string; locations: string[] };
+export type SaveResult =
+  | { id: string; ok: true; user: RowUser; password?: string }
+  | { id: string; ok: false; error: string };
+
+function rowOf(viewer: PublicUser, u: PublicUser): RowUser {
+  return {
+    id: u.id, name: u.name, email: u.email, role: u.role, locations: u.locations,
+    you: u.id === viewer.id, canEdit: canEditUser(viewer, u), canDelete: canDeleteUser(viewer, u),
+  };
 }
 
-export async function updateUserAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  const viewer = await requireRole(["admin", "super_admin"]);
-  const id = String(formData.get("id") ?? "");
-  const target = await findById(id);
-  if (!target) return { error: "User not found." };
-  if (!canEditUser(viewer, target)) return { error: "You can't edit this account." };
-
-  const name = String(formData.get("name") ?? "").trim();
-  const email = String(formData.get("email") ?? "").trim();
-  const role = String(formData.get("role") ?? "") as Role;
-  const password = String(formData.get("password") ?? "");
-  const locations = formData.getAll("locations").map(String).filter((l) => (LOCATIONS as readonly string[]).includes(l));
-
-  if (!assignableRoles(viewer.role).includes(role)) return { error: "You can't assign that role." };
-  if (email && !email.includes("@")) return { error: "Enter a valid email." };
-  if (password && password.length < 4) return { error: "Password must be at least 4 characters." };
-
+async function applyPatch(viewer: PublicUser, p: UserPatch): Promise<SaveResult> {
+  const target = await findById(p.id);
+  if (!target) return { id: p.id, ok: false, error: "User not found." };
+  if (!canEditUser(viewer, target)) return { id: p.id, ok: false, error: "You can't edit this account." };
+  const name = (p.name ?? "").trim();
+  const email = (p.email ?? "").trim();
+  const role = p.role;
+  const password = p.password ?? "";
+  // Non-scoped roles (Super/Corporate Admin) implicitly see all stores — never persist a location list for them.
+  const locations = isLocationScoped(role) ? (p.locations ?? []).filter((l) => (LOCATIONS as readonly string[]).includes(l)) : [];
+  if (!assignableRoles(viewer.role).includes(role)) return { id: p.id, ok: false, error: "You can't assign that role." };
+  if (email && !email.includes("@")) return { id: p.id, ok: false, error: "Enter a valid email." };
+  if (password && password.length < 4) return { id: p.id, ok: false, error: "Password must be at least 4 characters." };
   try {
-    await updateUser(id, { name, email, role, password: password || undefined, locations });
+    const updated = await updateUser(p.id, { name, email, role, password: password || undefined, locations });
+    return { id: p.id, ok: true, user: rowOf(viewer, updated), password: password || undefined };
   } catch (e) {
-    return { error: e instanceof Error ? e.message : "Could not update the user." };
+    return { id: p.id, ok: false, error: e instanceof Error ? e.message : "Could not update the user." };
   }
-  revalidatePath("/admin");
-  return { ok: "Saved." };
 }
 
-// Admin-only password reset for any account (incl. the admin account, which the normal Edit form
-// refuses). Only the password changes; it also stores the admin-viewable encrypted copy.
-export async function resetPasswordAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+// Commit one row's edits (the inline Save button — the fallback when Save-all isn't used).
+export async function saveUserAction(patch: UserPatch): Promise<SaveResult> {
+  const viewer = await requireRole(["admin", "super_admin"]);
+  return applyPatch(viewer, patch);
+}
+
+// Commit several rows at once (the "Save all" button); each is validated independently.
+export async function saveUsersBatchAction(patches: UserPatch[]): Promise<SaveResult[]> {
+  const viewer = await requireRole(["admin", "super_admin"]);
+  const out: SaveResult[] = [];
+  for (const p of patches) out.push(await applyPatch(viewer, p));
+  return out;
+}
+
+export async function deleteUserResultAction(id: string): Promise<{ ok: boolean; error?: string }> {
+  const viewer = await requireRole(["admin", "super_admin"]);
+  const target = await findById(id);
+  if (!target) return { ok: false, error: "User not found." };
+  if (!canDeleteUser(viewer, target)) return { ok: false, error: "You can't delete this account." };
+  try { await deleteUser(id); return { ok: true }; }
+  catch (e) { return { ok: false, error: e instanceof Error ? e.message : "Could not delete the user." }; }
+}
+
+export async function createUserResultAction(
+  input: { name: string; email: string; role: Role; password: string; locations: string[] }
+): Promise<{ ok: true; user: RowUser; password: string; emailed: boolean } | { ok: false; error: string }> {
+  const viewer = await requireRole(["admin", "super_admin"]);
+  const name = (input.name ?? "").trim();
+  const email = (input.email ?? "").trim();
+  const role = input.role;
+  const password = input.password ?? "";
+  const locations = isLocationScoped(role) ? (input.locations ?? []).filter((l) => (LOCATIONS as readonly string[]).includes(l)) : [];
+  if (!assignableRoles(viewer.role).includes(role)) return { ok: false, error: "You can't assign that role." };
+  if (!email.includes("@")) return { ok: false, error: "Enter a valid email." };
+  if (password.length < 4) return { ok: false, error: "Password must be at least 4 characters." };
+  let created: PublicUser;
+  try { created = await createUser({ email, name, role, password, locations, createdBy: viewer.id }); }
+  catch (e) { return { ok: false, error: e instanceof Error ? e.message : "Could not create the user." }; }
+  const emailed = await emailNewUserCredentials({ email, name, role, password }).catch(() => false);
+  return { ok: true, user: rowOf(viewer, created), password, emailed };
+}
+
+export async function resetPasswordResultAction(id: string, password: string): Promise<{ ok: boolean; error?: string; password?: string }> {
   await requireRole(["admin"]);
-  const id = String(formData.get("id") ?? "");
-  const password = String(formData.get("password") ?? "");
   const target = await findById(id);
-  if (!target) return { error: "User not found." };
-  if (password.length < 4) return { error: "Password must be at least 4 characters." };
-  try {
-    await setUserPassword(id, password);
-  } catch (e) {
-    return { error: e instanceof Error ? e.message : "Could not update the password." };
-  }
-  revalidatePath("/admin");
-  return { ok: "Password updated." };
+  if (!target) return { ok: false, error: "User not found." };
+  if ((password ?? "").length < 4) return { ok: false, error: "Password must be at least 4 characters." };
+  try { await setUserPassword(id, password); return { ok: true, password }; }
+  catch (e) { return { ok: false, error: e instanceof Error ? e.message : "Could not update the password." }; }
 }
 
 type EditRows = Record<string, Record<string, { a: string; b: string }>>;
