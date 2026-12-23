@@ -176,7 +176,7 @@ function buildAtt(rows){var h=rows[0].map(normH),ix=function(k){return h.indexOf
 var DATA={items:[],mods:[],pays:[],att:{c:[],i:[],x:[],roles:{}},weekly:null,embedded:true,files:[]};
 var ANCH={},PNAME={}; /* anchor option group per modifier parent; parent → Toast item-sheet name */
 var META={locs:[],menus:[],groups:[],dining:[],min:'',max:'',byo:{},amb:{}};
-var S={tab:'overview',cal:'fiscal',dr:null,ch:[],chan:[],cat:[],loc:[],dn:[],real:false,open:null,sort:{},q:{},t:{},col:{},ie:{},em:{sel:{},col:{}},ce:{},custom:{s:'',e:''},hideBanner:false,focus:null};
+var S={tab:'overview',cal:'fiscal',dr:null,ch:[],chan:[],cat:[],loc:[],dn:[],real:false,open:null,sort:{},q:{},t:{},col:{},ie:{},em:{sel:{},col:{}},ce:{},custom:{s:'',e:''},cmp:{mode:'off',s:'',e:''},cmpIn:{s:'',e:''},hideBanner:false,focus:null};
 /* monochrome palette — purple / grey / light, interleaved so neighbours differ (segregation also shown by borders) */
 var PAL=['#6d4bd0','#9b96a8','#9f7cef','#5b5566','#c3b0f2','#4c3a7a','#bdb8c8','#7a6fb0','#8b8694','#d8d4e0'];
 var LOCC=['#6d4bd0','#8b8694','#9f7cef','#5b5566','#c3b0f2','#aba6b5','#4c3a7a','#bdb8c8','#7a6fb0','#d8d4e0'];
@@ -300,7 +300,21 @@ function getItems(F){var D_=S.dr;return DATA.items.filter(function(r){return (!r
 function getItemsRange(F,start,end){return DATA.items.filter(function(r){return r.d&&r.d>=start&&r.d<=end&&(!F.ch.length||F.ch.indexOf(r.menu)>=0)&&(!F.dn||!F.dn.length||F.dn.indexOf(r.dn||'(none)')>=0)&&(!F.cat.length||F.cat.indexOf(r.grp)>=0)&&(!F.loc.length||F.loc.indexOf(r.loc)>=0)&&(!F.real||isReal(r));});}
 /* previous-period and last-year windows for the current range, each flagged 'ok' only when the data actually covers it */
 /* Item-based prev/LY comparisons are only valid when that window is actually inside DATA.items (the fetched window). Since items are windowed, prev/LY normally falls outside → pOk/lOk false → no false "vs 0" deltas. SALESDAILY-based cards (net/qty) use SD_MIN instead and still compare across full history. */
-function cmpWindows(){var dr=S.dr,len=diffDays(dr.start,dr.end)+1,ps=addDays(dr.start,-len),pe=addDays(dr.end,-len),ls=addYears(dr.start,-1),le=addYears(dr.end,-1);return {pStart:ps,pEnd:pe,pOk:!!ITEMS_MIN&&ps>=ITEMS_MIN,lStart:ls,lEnd:le,lOk:!!ITEMS_MIN&&ls>=ITEMS_MIN};}
+/* Custom "vs ..." comparison window, chosen in the Compare dropdown. mode: off | prev (= same prior window, but dated) | ly (= same last-year window, dated) | custom (free From/To).
+   It is ADDITIVE: the always-on vs-prev and vs-LY badges stay; this adds a third dated badge. CMP.on/label are read by dBadge2 so call sites only pass the custom value. */
+var CMP={on:false,label:'',start:null,end:null};
+function cmpLabel(s,e){return 'vs '+dShort(s)+(s===e?'':'–'+dShort(e));}
+function cmpWindows(){var dr=S.dr,len=diffDays(dr.start,dr.end)+1,ps=addDays(dr.start,-len),pe=addDays(dr.end,-len),ls=addYears(dr.start,-1),le=addYears(dr.end,-1);
+ var c=S.cmp||{mode:'off'},cs=null,ce=null;
+ if(c.mode==='prev'){cs=ps;ce=pe;}
+ else if(c.mode==='ly'){cs=ls;ce=le;}
+ else if(c.mode==='custom'&&c.s&&c.e){cs=c.s<=c.e?c.s:c.e;ce=c.s<=c.e?c.e:c.s;}
+ var isCustom=c.mode==='custom';
+ CMP.on=!!cs;CMP.custom=isCustom&&!!cs;CMP.start=cs;CMP.end=ce;CMP.label=cs?cmpLabel(cs,ce):'';
+ /* cOn drives the KPI-card badges (shown for prev/ly/custom, dated). cCustom drives the EXTRA chart bar — only in Custom mode, since prev/ly would just duplicate the chart's built-in Previous/Last-year bars. */
+ return {pStart:ps,pEnd:pe,pOk:!!ITEMS_MIN&&ps>=ITEMS_MIN,lStart:ls,lEnd:le,lOk:!!ITEMS_MIN&&ls>=ITEMS_MIN,
+  cOn:!!cs,cCustom:isCustom&&!!cs,cStart:cs,cEnd:ce,cLabel:CMP.label,cOk:!!cs&&!!ITEMS_MIN&&cs>=ITEMS_MIN,
+  cSdOk:function(sdOK){return !!cs&&sdOK&&!!SD_MIN&&cs>=SD_MIN;}};}
 function getAtt(kind,F){var d=S.dr;return DATA.att[kind].filter(function(r){return r.d>=d.start&&r.d<=d.end&&(!F.loc.length||F.loc.indexOf(r.loc)>=0)&&(!F.ch.length||F.ch.indexOf(r.menu)>=0)&&(!F.dn||!F.dn.length||F.dn.indexOf(r.dn||'(none)')>=0);});}
 function getPays(){var d=S.dr;return DATA.pays.filter(function(r){var wd=payWin(r);return wd>=d.start&&wd<=d.end&&(!S.loc.length||S.loc.indexOf(r.loc)>=0)&&payStatusOk(r);});}
 function getMods(){var d=S.dr;return DATA.mods.filter(function(r){return r.d>=d.start&&r.d<=d.end&&(!S.dn.length||S.dn.indexOf(r.dn||'(none)')>=0)&&(!S.loc.length||S.loc.indexOf(r.loc)>=0);});}
@@ -561,8 +575,10 @@ function trendCard(F){
   body=leg+columns(git,f$,{w:1280,h:210,pl:66,sub:1,series:lseries})+locTrendTable(cols,B,locs);
  } else if(mode==='daily'){
   var dCmp=SALESDAILY.length?trendCompare(cols):null;
-  var dLeg=dCmp?trendLeg({'This':'Net revenue: '+f$(sum(rev,function(v){return v;})),'Previous':'Net revenue: '+f$(sum(dCmp.pv,function(v){return v||0;})),'Last year':'Net revenue: '+f$(sum(dCmp.ly,function(v){return v||0;}))},'<span class="lk"></span> Qty (this)'):'<div class="tr-leg"><i style="background:#9f7cef"></i>Net revenue<span class="lk"></span> Qty</div>';
-  var byDay=dCmp?columns(rev.map(function(v,i){return {l:labels[i],vals:[v,dCmp.pv[i]||0,dCmp.ly[i]||0],tips:[labels[i]+' · This||Net revenue: '+f$(v)+'||'+fN(qty[i])+' items sold',labels[i]+' · Previous period||'+f$(dCmp.pv[i]||0),labels[i]+' · Last year||'+f$(dCmp.ly[i]||0)]};}),f$,{w:1280,h:175,pl:66,series:TREND_SERIES,revBars:1,line:{vals:qty,color:'#55505f',fmt:fN}}):columns(rev.map(function(v,i){return {l:labels[i],v:v,tip:labels[i]+'||Net revenue: '+f$(v)+'||'+fN(qty[i])+' items sold'};}),f$,{w:1280,h:175,pl:66,color:'#9f7cef',line:{vals:qty,color:'#55505f',fmt:fN}});
+  var dSeries=(dCmp&&dCmp.cu)?TREND_SERIES.concat([{color:CMP_COLOR,label:CMP.label}]):TREND_SERIES;
+  var dLegMap=dCmp?{'This':'Net revenue: '+f$(sum(rev,function(v){return v;})),'Previous':'Net revenue: '+f$(sum(dCmp.pv,function(v){return v||0;})),'Last year':'Net revenue: '+f$(sum(dCmp.ly,function(v){return v||0;}))}:null;if(dCmp&&dCmp.cu)dLegMap[CMP.label]='Net revenue: '+f$(sum(dCmp.cu,function(v){return v||0;}));
+  var dLeg=dCmp?cmpLeg(dSeries,dLegMap,'<span class="lk"></span> Qty (this)'):'<div class="tr-leg"><i style="background:#9f7cef"></i>Net revenue<span class="lk"></span> Qty</div>';
+  var byDay=dCmp?columns(rev.map(function(v,i){var cuv=dCmp.cu?(dCmp.cu[i]||0):0,vals=[v,dCmp.pv[i]||0,dCmp.ly[i]||0],tips=[labels[i]+' · This||Net revenue: '+f$(v)+'||'+fN(qty[i])+' items sold',labels[i]+' · Previous period||'+f$(dCmp.pv[i]||0),labels[i]+' · Last year||'+f$(dCmp.ly[i]||0)];if(dCmp.cu){vals.push(cuv);tips.push(labels[i]+' · '+CMP.label+'||Net revenue: '+f$(cuv));}return {l:labels[i],vals:vals,tips:tips};}),f$,{w:1280,h:175,pl:66,series:dSeries,revBars:1,line:{vals:qty,color:'#55505f',fmt:fN}}):columns(rev.map(function(v,i){return {l:labels[i],v:v,tip:labels[i]+'||Net revenue: '+f$(v)+'||'+fN(qty[i])+' items sold'};}),f$,{w:1280,h:175,pl:66,color:'#9f7cef',line:{vals:qty,color:'#55505f',fmt:fN}});
   var dw=dowTotals(cols,B,locs),td=todTotals(locs);
   var dwChart=columns(dw.map(function(x){return {l:x.l,v:x.v,tip:x.l+'||Net revenue: '+f$(x.v)};}),f$,{w:620,h:200,pl:56,color:'#9f7cef'});
   var tdChart=td.length?columns(td.map(function(x){return {l:x.l,v:x.v,tip:x.l+'||Net revenue: '+f$(x.v)};}),f$,{w:620,h:200,pl:56,color:'#9f7cef'}):empty('No hourly data for this range.');
@@ -570,9 +586,10 @@ function trendCard(F){
  } else {
   var isAvg=mode==='day',rv=isAvg?rev.map(function(v,i){return v/days[i];}):rev,qv=isAvg?qty.map(function(v,i){return v/days[i];}):qty;
   if(!isAvg&&SALESDAILY.length){
-   var cmp=trendCompare(cols),series=TREND_SERIES;
-   var gitems=cols.map(function(c,i){var cur=rev[i],pvv=cmp.pv[i]||0,lyv=cmp.ly[i]||0;return {l:c.l,s:rng[i],vals:[cur,pvv,lyv],tips:[c.l+' · This||Net revenue: '+f$(cur)+(pvv?'||'+signPct(cur,pvv)+' vs previous':'')+(lyv?'||'+signPct(cur,lyv)+' vs last year':''),c.l+' · Previous period||Net revenue: '+f$(pvv),c.l+' · Last year||Net revenue: '+f$(lyv)]};});
-   leg=trendLeg({'This':'Net revenue: '+f$(sum(rev,function(v){return v;})),'Previous':'Net revenue: '+f$(sum(cmp.pv,function(v){return v||0;})),'Last year':'Net revenue: '+f$(sum(cmp.ly,function(v){return v||0;}))},qv?'<span class="lk"></span> Qty (this)':'');
+   var cmp=trendCompare(cols),series=cmp.cu?TREND_SERIES.concat([{color:CMP_COLOR,label:CMP.label}]):TREND_SERIES;
+   var gitems=cols.map(function(c,i){var cur=rev[i],pvv=cmp.pv[i]||0,lyv=cmp.ly[i]||0,cuv=cmp.cu?(cmp.cu[i]||0):0;var vals=[cur,pvv,lyv],tips=[c.l+' · This||Net revenue: '+f$(cur)+(pvv?'||'+signPct(cur,pvv)+' vs previous':'')+(lyv?'||'+signPct(cur,lyv)+' vs last year':'')+(cmp.cu&&cuv?'||'+signPct(cur,cuv)+' '+CMP.label:''),c.l+' · Previous period||Net revenue: '+f$(pvv),c.l+' · Last year||Net revenue: '+f$(lyv)];if(cmp.cu){vals.push(cuv);tips.push(c.l+' · '+CMP.label+'||Net revenue: '+f$(cuv));}return {l:c.l,s:rng[i],vals:vals,tips:tips};});
+   var legMap={'This':'Net revenue: '+f$(sum(rev,function(v){return v;})),'Previous':'Net revenue: '+f$(sum(cmp.pv,function(v){return v||0;})),'Last year':'Net revenue: '+f$(sum(cmp.ly,function(v){return v||0;}))};if(cmp.cu)legMap[CMP.label]='Net revenue: '+f$(sum(cmp.cu,function(v){return v||0;}));
+   leg=cmpLeg(series,legMap,qv?'<span class="lk"></span> Qty (this)':'');
    chart=columns(gitems,f$,{w:1280,h:185,pl:66,sub:1,series:series,revBars:1,line:qv?{vals:qv,color:'#55505f',fmt:fN}:null});
   } else {
    leg='<div class="tr-leg"><i></i>Net revenue'+(qv?'<span class="lk"></span>Qty':'')+(isAvg?' · per day':'')+'</div>';
@@ -622,21 +639,28 @@ function qtyForRange(start,end){var loc=S.loc,s=0;for(var i=0;i<SALESDAILY.lengt
 function qtyByLoc(start,end){var m={};for(var i=0;i<SALESDAILY.length;i++){var r=SALESDAILY[i];if(r.d<start||r.d>end)continue;m[r.loc]=(m[r.loc]||0)+r.qty;}return m;}
 /* grey comparison series for the sales trend: per current bucket, net for the same bucket a period earlier (PY/previous) and a year earlier (LY) */
 var TREND_SERIES=[{color:'#9f7cef',label:'This'},{color:'#b4afc0',label:'Previous'},{color:'#d8d4e0',label:'Last year'}];
+/* amber accent for the optional custom-comparison series/badge, distinct from the purple This/Prev/LY family */
+var CMP_COLOR='#e8a33d';
+/* legend for an arbitrary series list (generalises trendLeg); draws right-to-left to match revBars column order */
+function cmpLeg(series,totMap,qtyNote){return '<div class="tr-leg">'+series.slice().reverse().map(function(se){var t=totMap&&totMap[se.label];return '<span class="chd" style="font-size:10.5px;margin-right:4px;cursor:pointer" data-tip="'+esc(se.label+(t!=null?'||'+t:''))+'"><i style="background:'+se.color+'"></i>'+esc(se.label)+'</span>';}).join('')+(qtyNote||'')+'</div>';}
 /* This/Previous/Last-year legend with each swatch clickable (shows that series' grand total). totMap maps a series label to a pre-formatted detail string. */
 function trendLeg(totMap,qtyNote){return '<div class="tr-leg">'+TREND_SERIES.slice().reverse().map(function(se){var t=totMap&&totMap[se.label];return '<span class="chd" style="font-size:10.5px;margin-right:4px;cursor:pointer" data-tip="'+esc(se.label+(t!=null?'||'+t:''))+'"><i style="background:'+se.color+'"></i>'+esc(se.label)+'</span>';}).join('')+(qtyNote||'')+'</div>';}
 function trendCompare(cols){var dr=S.dr,len=diffDays(dr.start,dr.end)+1;
- return {pv:cols.map(function(c){return netForRange(addDays(c.s,-len),addDays(c.e,-len));}),ly:cols.map(function(c){return netForRange(addYears(c.s,-1),addYears(c.e,-1));})};}
+ /* custom comparison series: shift each bucket by the SAME start-aligned offset that lands the current range on the custom range (so for 'prev'/'ly' modes it coincides with the Previous/Last-year series, and for a free range it reads the matching relative days of that period). Only when the Compare dropdown is on and the window is in the full-history series. */
+ var cu=null;if(CMP.custom&&CMP.start){var off=diffDays(CMP.start,dr.start);cu=cols.map(function(c){return netForRange(addDays(c.s,-off),addDays(c.e,-off));});}
+ return {pv:cols.map(function(c){return netForRange(addDays(c.s,-len),addDays(c.e,-len));}),ly:cols.map(function(c){return netForRange(addYears(c.s,-1),addYears(c.e,-1));}),cu:cu};}
 function vOverview(){
  var F=eff('overview'),rows=getItems(F);if(!rows.length)return empty('No items match the selected filters.');
  var A=aggI(rows),byItem=Array.from(group(rows,function(r){return r.item+'||'+r.grp;})).map(function(e){return {l:iLabel(e[1][0].item,e[1][0].grp),v:sum(e[1],function(r){return r.n;}),q:sum(e[1],function(r){return r.q;})};});
  var top=byItem.slice().sort(function(a,b){return b.v-a.v;})[0];
- var W=cmpWindows(),pRows=W.pOk?getItemsRange(F,W.pStart,W.pEnd):null,lRows=W.lOk?getItemsRange(F,W.lStart,W.lEnd):null,pA=pRows?aggI(pRows):null,lA=lRows?aggI(lRows):null,uniqOf=function(rs){return new Set(rs.map(function(r){return r.item+'||'+r.grp;})).size;};
+ var W=cmpWindows(),pRows=W.pOk?getItemsRange(F,W.pStart,W.pEnd):null,lRows=W.lOk?getItemsRange(F,W.lStart,W.lEnd):null,cRows=W.cOk?getItemsRange(F,W.cStart,W.cEnd):null,pA=pRows?aggI(pRows):null,lA=lRows?aggI(lRows):null,cA=cRows?aggI(cRows):null,uniqOf=function(rs){return new Set(rs.map(function(r){return r.item+'||'+r.grp;})).size;};
  /* Net & qty prev/LY come from the full-history SALESDAILY — DATA.items only holds the fetched window, so last year is absent there. Used only when no channel/category filter (SALESDAILY has no channel/category breakdown). */
- var sdOK=SALESDAILY.length&&!F.ch.length&&!F.cat.length,pvOK=sdOK&&SD_MIN&&W.pStart>=SD_MIN,lyOK=sdOK&&SD_MIN&&W.lStart>=SD_MIN;
- var pN=pvOK?netForRange(W.pStart,W.pEnd):(pA&&pA.n),lN=lyOK?netForRange(W.lStart,W.lEnd):(lA&&lA.n);
- var pQv=(pvOK&&SD_HASQTY)?qtyForRange(W.pStart,W.pEnd):(pA&&pA.q),lQv=(lyOK&&SD_HASQTY)?qtyForRange(W.lStart,W.lEnd):(lA&&lA.q);
- var pRef=pvOK?sdForRange('refund',W.pStart,W.pEnd):(pA&&pA.ref),lRef=lyOK?sdForRange('refund',W.lStart,W.lEnd):(lA&&lA.ref);
- var k='<div class="krow k6">'+kpi('a','Items Sold',fN(A.q),'Qty sold',dBadge2(A.q,pQv,lQv))+kpi('g','Net Revenue',f$(A.n),'Gross '+f$(A.g)+' · Discounts '+f$(A.disc),dBadge2(A.n,pN,lN))+kpi('r','Refunds',f$(A.ref),'Voids '+f$(A.vd)+' (reported separately)',dBadge2(A.ref,pRef,lRef,{inv:1}))+kpi('p','Avg Margin',BLANK,'Awaiting cost data')+kpi('b','Unique Items',fN(byItem.length),'',dBadge2(byItem.length,pRows&&uniqOf(pRows),lRows&&uniqOf(lRows)))+kpi('o','Top Item',esc(top.l),f$(top.v)+' · '+fN(top.q)+' sold',null,true)+'</div>';
+ var sdOK=SALESDAILY.length&&!F.ch.length&&!F.cat.length,pvOK=sdOK&&SD_MIN&&W.pStart>=SD_MIN,lyOK=sdOK&&SD_MIN&&W.lStart>=SD_MIN,cvOK=W.cSdOk(sdOK);
+ var pN=pvOK?netForRange(W.pStart,W.pEnd):(pA&&pA.n),lN=lyOK?netForRange(W.lStart,W.lEnd):(lA&&lA.n),cN=W.cOn?(cvOK?netForRange(W.cStart,W.cEnd):(cA&&cA.n)):undefined;
+ var pQv=(pvOK&&SD_HASQTY)?qtyForRange(W.pStart,W.pEnd):(pA&&pA.q),lQv=(lyOK&&SD_HASQTY)?qtyForRange(W.lStart,W.lEnd):(lA&&lA.q),cQv=W.cOn?((cvOK&&SD_HASQTY)?qtyForRange(W.cStart,W.cEnd):(cA&&cA.q)):undefined;
+ var pRef=pvOK?sdForRange('refund',W.pStart,W.pEnd):(pA&&pA.ref),lRef=lyOK?sdForRange('refund',W.lStart,W.lEnd):(lA&&lA.ref),cRef=W.cOn?(cvOK?sdForRange('refund',W.cStart,W.cEnd):(cA&&cA.ref)):undefined;
+ var cUniq=W.cOn?(cRows?uniqOf(cRows):null):undefined;
+ var k='<div class="krow k6">'+kpi('a','Items Sold',fN(A.q),'Qty sold',dBadge2(A.q,pQv,lQv,undefined,cQv))+kpi('g','Net Revenue',f$(A.n),'Gross '+f$(A.g)+' · Discounts '+f$(A.disc),dBadge2(A.n,pN,lN,undefined,cN))+kpi('r','Refunds',f$(A.ref),'Voids '+f$(A.vd)+' (reported separately)',dBadge2(A.ref,pRef,lRef,{inv:1},cRef))+kpi('p','Avg Margin',BLANK,'Awaiting cost data')+kpi('b','Unique Items',fN(byItem.length),'',dBadge2(byItem.length,pRows&&uniqOf(pRows),lRows&&uniqOf(lRows),undefined,cUniq))+kpi('o','Top Item',esc(top.l),f$(top.v)+' · '+fN(top.q)+' sold',null,true)+'</div>';
  var trend=trendCard(F);
  var dn='<div class="gr22">'+drillDonut('ovchan',rows,'chan')+drillDonut('ovcat',rows,'cat')+'</div>';
  var bb=T('ovBB','top'),sorted=byItem.filter(function(x){return x.v>0;}).sort(function(a,b){return (bb==='top'?b.v-a.v:a.v-b.v)||String(a.l).localeCompare(String(b.l));}).slice(0,8);
@@ -788,16 +812,19 @@ function vLoc(){
  var metric=T('lcMetric','rev'),val=function(a){return metric==='rev'?sum(a,function(r){return r.n;}):sum(a,function(r){return r.q;});},fv=metric==='rev'?f$:fN;
  var locs=META.locs.filter(function(l){return fRows.some(function(r){return r.loc===l;});}),byL=group(fRows,function(r){return r.loc;}),tn=sum(fRows,function(r){return r.n;});
  /* prev/LY by location: full-history netByLoc when unfiltered (DATA.items is only the fetched window, so last year is missing there); windowed fallback when a channel/category filter is on */
- var W=cmpWindows(),sdOK=SALESDAILY.length&&!F.ch.length&&!F.cat.length,byLnet=function(s,e){var m={};getItemsRange(F,s,e).forEach(function(r){m[r.loc]=(m[r.loc]||0)+r.n;});return m;},cmpByLoc=function(s,e,av){return av?(sdOK?netByLoc(s,e):byLnet(s,e)):null;},pNet=cmpByLoc(W.pStart,W.pEnd,sdOK?(SD_MIN&&W.pStart>=SD_MIN):W.pOk),lNet=cmpByLoc(W.lStart,W.lEnd,sdOK?(SD_MIN&&W.lStart>=SD_MIN):W.lOk);
- var cards='<div class="loc-grid">'+locs.map(function(l){var a=byL.get(l),n=sum(a,function(r){return r.n;}),q=sum(a,function(r){return r.q;});return '<div class="kc" style="border-left-color:'+locShade(l)+'"><div class="kl" style="color:'+locShade(l)+'">'+esc(l)+'</div><div class="kv" style="font-size:19px">'+f$(n)+'</div><div class="ks">'+fN(q)+' items · '+fP(tn?n/tn:0,0)+' of total</div>'+dBadge2(n,pNet&&pNet[l],lNet&&lNet[l])+'</div>';}).join('')+'</div>';
+ var W=cmpWindows(),sdOK=SALESDAILY.length&&!F.ch.length&&!F.cat.length,byLnet=function(s,e){var m={};getItemsRange(F,s,e).forEach(function(r){m[r.loc]=(m[r.loc]||0)+r.n;});return m;},cmpByLoc=function(s,e,av){return av?(sdOK?netByLoc(s,e):byLnet(s,e)):null;},pNet=cmpByLoc(W.pStart,W.pEnd,sdOK?(SD_MIN&&W.pStart>=SD_MIN):W.pOk),lNet=cmpByLoc(W.lStart,W.lEnd,sdOK?(SD_MIN&&W.lStart>=SD_MIN):W.lOk),cNet=W.cOn?cmpByLoc(W.cStart,W.cEnd,sdOK?(SD_MIN&&W.cStart>=SD_MIN):W.cOk):null;
+ var cards='<div class="loc-grid">'+locs.map(function(l){var a=byL.get(l),n=sum(a,function(r){return r.n;}),q=sum(a,function(r){return r.q;});return '<div class="kc" style="border-left-color:'+locShade(l)+'"><div class="kl" style="color:'+locShade(l)+'">'+esc(l)+'</div><div class="kv" style="font-size:19px">'+f$(n)+'</div><div class="ks">'+fN(q)+' items · '+fP(tn?n/tn:0,0)+' of total</div>'+dBadge2(n,pNet&&pNet[l],lNet&&lNet[l],undefined,W.cOn?(cNet&&cNet[l]):undefined)+'</div>';}).join('')+'</div>';
  var chart,lcDrill=(S.drill&&S.drill.lcloc)||null,cmpOk=SALESDAILY.length&&!lcDrill&&(metric==='rev'||(metric==='qty'&&SD_HASQTY));
  if(lcDrill){var lr0=fRows.filter(function(r){return r.loc===lcDrill;}),byC2=Array.from(group(lr0,function(r){return grpCat(r.grp);})).map(function(e){return {l:e[0],v:val(e[1])};}).filter(function(x){return x.v>0;}).sort(function(a,b){return b.v-a.v;});chart='<div class="cc"><div class="cc-h"><h3>'+esc(lcDrill)+' · '+(metric==='rev'?'net revenue':'items')+' by category</h3><button class="btn-sel" data-a="drillback" data-k="lcloc">← Back</button></div>'+columns(byC2,fv,{w:1280,h:230})+'</div>';}
  else if(cmpOk){
   var lcLen=diffDays(S.dr.start,S.dr.end)+1,byF=metric==='qty'?qtyByLoc:netByLoc,mlabel=metric==='qty'?'Items sold':'Net revenue';
-  var thL=byF(S.dr.start,S.dr.end),pvL=byF(addDays(S.dr.start,-lcLen),addDays(S.dr.end,-lcLen)),lyL=byF(addYears(S.dr.start,-1),addYears(S.dr.end,-1));
-  var lcGi=locs.map(function(l){var cur=thL[l]||0,pv=pvL[l]||0,ly=lyL[l]||0;return {l:l,vals:[cur,pv,ly],tips:[l+' · This||'+mlabel+': '+fv(cur)+(pv?'||'+signPct(cur,pv)+' vs previous':'')+(ly?'||'+signPct(cur,ly)+' vs last year':''),l+' · Previous period||'+mlabel+': '+fv(pv),l+' · Last year||'+mlabel+': '+fv(ly)]};});
-  var lcLeg=trendLeg({'This':mlabel+': '+fv(sum(locs,function(l){return thL[l]||0;})),'Previous':mlabel+': '+fv(sum(locs,function(l){return pvL[l]||0;})),'Last year':mlabel+': '+fv(sum(locs,function(l){return lyL[l]||0;}))});
-  chart='<div class="cc"><div class="cc-h"><h3>'+mlabel+' by location · vs previous &amp; last year</h3>'+tgl('lcMetric',[['rev','Revenue'],['qty','Qty']],metric)+'</div>'+lcLeg+columns(lcGi,fv,{w:1280,h:230,series:TREND_SERIES,revBars:1,drill:'lcloc'})+'</div>';
+  var thL=byF(S.dr.start,S.dr.end),pvL=byF(addDays(S.dr.start,-lcLen),addDays(S.dr.end,-lcLen)),lyL=byF(addYears(S.dr.start,-1),addYears(S.dr.end,-1)),cuL=W.cCustom?byF(W.cStart,W.cEnd):null;
+  var lcSeries=W.cCustom?TREND_SERIES.concat([{color:CMP_COLOR,label:CMP.label}]):TREND_SERIES;
+  var lcGi=locs.map(function(l){var cur=thL[l]||0,pv=pvL[l]||0,ly=lyL[l]||0,cu=cuL?(cuL[l]||0):0;var vals=[cur,pv,ly],tips=[l+' · This||'+mlabel+': '+fv(cur)+(pv?'||'+signPct(cur,pv)+' vs previous':'')+(ly?'||'+signPct(cur,ly)+' vs last year':'')+(cuL&&cu?'||'+signPct(cur,cu)+' '+CMP.label:''),l+' · Previous period||'+mlabel+': '+fv(pv),l+' · Last year||'+mlabel+': '+fv(ly)];if(W.cCustom){vals.push(cu);tips.push(l+' · '+CMP.label+'||'+mlabel+': '+fv(cu));}return {l:l,vals:vals,tips:tips};});
+  var lcLegMap={'This':mlabel+': '+fv(sum(locs,function(l){return thL[l]||0;})),'Previous':mlabel+': '+fv(sum(locs,function(l){return pvL[l]||0;})),'Last year':mlabel+': '+fv(sum(locs,function(l){return lyL[l]||0;}))};
+  if(W.cCustom)lcLegMap[CMP.label]=mlabel+': '+fv(sum(locs,function(l){return cuL[l]||0;}));
+  var lcLeg=cmpLeg(lcSeries,lcLegMap);
+  chart='<div class="cc"><div class="cc-h"><h3>'+mlabel+' by location · vs previous &amp; last year'+(W.cCustom?' &amp; '+esc(CMP.label):'')+'</h3>'+tgl('lcMetric',[['rev','Revenue'],['qty','Qty']],metric)+'</div>'+lcLeg+columns(lcGi,fv,{w:1280,h:230,series:lcSeries,revBars:1,drill:'lcloc'})+'</div>';
  } else {
   chart='<div class="cc"><div class="cc-h"><h3>'+(metric==='rev'?'Net revenue':'Items sold')+' by location</h3>'+tgl('lcMetric',[['rev','Revenue'],['qty','Qty']],metric)+'</div>'+columns(locs.map(function(l){return {l:l,v:val(byL.get(l)),c:locShade(l)};}),fv,{w:1280,h:230,drill:'lcloc'})+'</div>';
  }
@@ -929,9 +956,9 @@ function vChannels(){
  if(S.chMenuSel.length)cmpRows=cmpRows.filter(function(r){return S.chMenuSel.indexOf(r.menu)>=0;});/* Menu picker scopes the comparison table at every level */
  var tn=sum(fRows,function(r){return r.n;}),tree=chanTree(fRows),locs=META.locs.filter(function(l){return fRows.some(function(r){return r.loc===l;});});
  /* vs-prev / vs-LY come from the compact FULL-HISTORY channel series (netByChan) — items are windowed, so prev/LY are not in DATA.items. Same dining-based classification as the displayed value. */
- var W=cmpWindows(),pCNet=netByChan(W.pStart,W.pEnd),lCNet=netByChan(W.lStart,W.lEnd);
+ var W=cmpWindows(),pCNet=netByChan(W.pStart,W.pEnd),lCNet=netByChan(W.lStart,W.lEnd),cCNet=W.cOn?netByChan(W.cStart,W.cEnd):null;
  var cards='<div class="loc-grid">'+tree.map(function(c){var sub=c.menus.length>1?c.menus.map(function(m){return esc(m.menu)+' '+f$(m.n);}).join(' · '):esc(c.menus[0].menu);
-  return '<div class="kc" style="border-left-color:'+chanColor(c.cat)+'"><div class="kl">'+esc(c.cat)+'</div><div class="kv" style="font-size:19px">'+f$(c.n)+'</div><div class="ks">'+fP(tn?c.n/tn:0)+' mix · '+fN(c.q)+' items</div><div class="ks" style="margin-top:3px;line-height:1.4">'+sub+'</div>'+dBadge2(c.n,pCNet&&pCNet[c.cat],lCNet&&lCNet[c.cat])+'</div>';}).join('')+'</div>';
+  return '<div class="kc" style="border-left-color:'+chanColor(c.cat)+'"><div class="kl">'+esc(c.cat)+'</div><div class="kv" style="font-size:19px">'+f$(c.n)+'</div><div class="ks">'+fP(tn?c.n/tn:0)+' mix · '+fN(c.q)+' items</div><div class="ks" style="margin-top:3px;line-height:1.4">'+sub+'</div>'+dBadge2(c.n,pCNet&&pCNet[c.cat],lCNet&&lCNet[c.cat],undefined,W.cOn?(cCNet&&cCNet[c.cat]):undefined)+'</div>';}).join('')+'</div>';
  var top='<div class="gr2">'+drillDonut('chchan',fRows,'chan')+hierSum(fRows,CHAN_TOP,dim,tn,'chsum','Channel summary')+'</div>';
  var clM=T('clMetric','net'),clVal=function(a){return clM==='qty'?sum(a,function(r){return r.q;}):clM==='gross'?sum(a,function(r){return r.g;}):sum(a,function(r){return r.n;});},clF=clM==='qty'?fN:f$,clLbl=clM==='qty'?'qty':clM==='gross'?'gross':'net revenue';
  var chcols=tree.map(function(c){return c.cat;});
@@ -1125,21 +1152,21 @@ function vPayment(){
  var cardN=sm(card,function(r){return r.n;}),altN=sm(alt,function(r){return r.n;}),cardAmt=sm(card,function(r){return r.a;}),altAmt=sm(alt,function(r){return r.a;});
  var gross=amt+tip,payout=cardRev-refund-fee,net=gross-fee-refund,cardNet=cardRev-fee-refund,avgTicket=cnt?amt/cnt:0;
  /* vs-previous / vs-last-year comparables from the payments feed */
- var W=cmpWindows(),payAgg=function(s,e){var rr=DATA.pays.filter(function(r){var wd=payWin(r);return wd>=s&&wd<=e&&(!S.loc.length||S.loc.indexOf(r.loc)>=0)&&payStatusOk(r);}),p=rr.filter(function(r){return r.kind===0;}),rf=rr.filter(function(r){return r.kind===1;}),c=p.filter(function(r){return r.grp==='Card';}),al=p.filter(function(r){return r.grp==='Alt';}),a2=sm(p,function(r){return r.a;}),t2=sm(p,function(r){return r.t;}),f2=sm(p,function(r){return r.fee;}),rf2=sm(rf,function(r){return r.ref;}),cr=sm(c,function(r){return r.a+r.t;});return {cnt:sm(p,function(r){return r.n;}),gross:a2+t2,tip:t2,fee:f2,refund:rf2,cardRev:cr,altRev:sm(al,function(r){return r.a+r.t;}),avg:p.length?a2/sm(p,function(r){return r.n;}):0,net:a2+t2-f2-rf2,cardNet:cr-f2-rf2,payout:cr-rf2-f2};},pP=W.pOk?payAgg(W.pStart,W.pEnd):null,pL=W.lOk?payAgg(W.lStart,W.lEnd):null,pf2=function(x,k2){return x?x[k2]:null;};
+ var W=cmpWindows(),payAgg=function(s,e){var rr=DATA.pays.filter(function(r){var wd=payWin(r);return wd>=s&&wd<=e&&(!S.loc.length||S.loc.indexOf(r.loc)>=0)&&payStatusOk(r);}),p=rr.filter(function(r){return r.kind===0;}),rf=rr.filter(function(r){return r.kind===1;}),c=p.filter(function(r){return r.grp==='Card';}),al=p.filter(function(r){return r.grp==='Alt';}),a2=sm(p,function(r){return r.a;}),t2=sm(p,function(r){return r.t;}),f2=sm(p,function(r){return r.fee;}),rf2=sm(rf,function(r){return r.ref;}),cr=sm(c,function(r){return r.a+r.t;});return {cnt:sm(p,function(r){return r.n;}),gross:a2+t2,tip:t2,fee:f2,refund:rf2,cardRev:cr,altRev:sm(al,function(r){return r.a+r.t;}),avg:p.length?a2/sm(p,function(r){return r.n;}):0,net:a2+t2-f2-rf2,cardNet:cr-f2-rf2,payout:cr-rf2-f2};},pP=W.pOk?payAgg(W.pStart,W.pEnd):null,pL=W.lOk?payAgg(W.lStart,W.lEnd):null,pC=W.cOk?payAgg(W.cStart,W.cEnd):null,pf2=function(x,k2){return x?x[k2]:null;},cf2=function(k2){return W.cOn?pf2(pC,k2):undefined;};
  /* ── KPI grid (now the top of the tab; the old Payout overview cards duplicated Card / Fees / Refunded / Card Net, so they were removed) ── */
  var k='<div class="krow k6">'
-  +kpi('a','Total Payments',fN(cnt),'captured transactions',dBadge2(cnt,pf2(pP,'cnt'),pf2(pL,'cnt')))
-  +kpi('p','Card',f$(cardRev),fP(gross?cardRev/gross:0,1)+' of total · avg '+f$2(cardN?cardAmt/cardN:0),dBadge2(cardRev,pf2(pP,'cardRev'),pf2(pL,'cardRev')))
-  +kpi('b','Alt Payments',f$(altRev),fP(gross?altRev/gross:0,1)+' of total · avg '+f$2(altN?altAmt/altN:0),dBadge2(altRev,pf2(pP,'altRev'),pf2(pL,'altRev')))
-  +kpi('g','Avg Ticket',f$2(avgTicket),'amount ÷ payments',dBadge2(avgTicket,pf2(pP,'avg'),pf2(pL,'avg')))
-  +kpi('t','Amount + Tip',f$(gross),'amount '+f$(amt)+' + tip '+f$(tip),dBadge2(gross,pf2(pP,'gross'),pf2(pL,'gross')))
-  +kpi('pk','Tips',f$(tip),fP(gross?tip/gross:0,1)+' of amount+tip',dBadge2(tip,pf2(pP,'tip'),pf2(pL,'tip')))
+  +kpi('a','Total Payments',fN(cnt),'captured transactions',dBadge2(cnt,pf2(pP,'cnt'),pf2(pL,'cnt'),undefined,cf2('cnt')))
+  +kpi('p','Card',f$(cardRev),fP(gross?cardRev/gross:0,1)+' of total · avg '+f$2(cardN?cardAmt/cardN:0),dBadge2(cardRev,pf2(pP,'cardRev'),pf2(pL,'cardRev'),undefined,cf2('cardRev')))
+  +kpi('b','Alt Payments',f$(altRev),fP(gross?altRev/gross:0,1)+' of total · avg '+f$2(altN?altAmt/altN:0),dBadge2(altRev,pf2(pP,'altRev'),pf2(pL,'altRev'),undefined,cf2('altRev')))
+  +kpi('g','Avg Ticket',f$2(avgTicket),'amount ÷ payments',dBadge2(avgTicket,pf2(pP,'avg'),pf2(pL,'avg'),undefined,cf2('avg')))
+  +kpi('t','Amount + Tip',f$(gross),'amount '+f$(amt)+' + tip '+f$(tip),dBadge2(gross,pf2(pP,'gross'),pf2(pL,'gross'),undefined,cf2('gross')))
+  +kpi('pk','Tips',f$(tip),fP(gross?tip/gross:0,1)+' of amount+tip',dBadge2(tip,pf2(pP,'tip'),pf2(pL,'tip'),undefined,cf2('tip')))
   +'</div><div class="krow k6">'
-  +kpi('o','Fees',f$(fee),'processing fees',dBadge2(fee,pf2(pP,'fee'),pf2(pL,'fee'),{inv:1}))
+  +kpi('o','Fees',f$(fee),'processing fees',dBadge2(fee,pf2(pP,'fee'),pf2(pL,'fee'),{inv:1},cf2('fee')))
   +kpi('o','Withholdings',f$2(0),'none')
-  +kpi('r','Refunded',f$(refund),fN(refN)+' refund'+(refN===1?'':'s'),dBadge2(refund,pf2(pP,'refund'),pf2(pL,'refund'),{inv:1}))
-  +kpi('g','Net',f$(net),'amt+tip − fees − refunds',dBadge2(net,pf2(pP,'net'),pf2(pL,'net')))
-  +kpi('p','Card Net',f$(cardNet),'card: amt+tip − fees − refunds',dBadge2(cardNet,pf2(pP,'cardNet'),pf2(pL,'cardNet')))
+  +kpi('r','Refunded',f$(refund),fN(refN)+' refund'+(refN===1?'':'s'),dBadge2(refund,pf2(pP,'refund'),pf2(pL,'refund'),{inv:1},cf2('refund')))
+  +kpi('g','Net',f$(net),'amt+tip − fees − refunds',dBadge2(net,pf2(pP,'net'),pf2(pL,'net'),undefined,cf2('net')))
+  +kpi('p','Card Net',f$(cardNet),'card: amt+tip − fees − refunds',dBadge2(cardNet,pf2(pP,'cardNet'),pf2(pL,'cardNet'),undefined,cf2('cardNet')))
   +'</div>';
  /* ── charts ── */
  var split=[{l:'Card',v:cardRev,c:'#7c3aed'},{l:'Alt Payment',v:altRev,c:'#55505f'}];
@@ -1240,8 +1267,12 @@ function priorRange(dr){var len=diffDays(dr.start,dr.end)+1,pe=addDays(dr.start,
 function dBadge(cur,prev,o){o=o||{};if(prev==null||!isFinite(prev)||(!o.pp&&prev===0))return '';var up,lbl;if(o.pp){var diff=cur-prev;if(Math.abs(diff)<0.00005)return '';up=diff>0;lbl=(up?'▲':'▼')+' '+(Math.abs(diff)*100).toFixed(1)+'pp';}else{var dp=(cur-prev)/Math.abs(prev);if(Math.abs(dp)<0.0005)return '';up=dp>0;lbl=(up?'▲':'▼')+' '+fP(Math.abs(dp),1);}var good=o.inv?!up:up,col=good?'#10b981':'#ef4444';return ' <span style="color:'+col+';font-weight:700;font-size:10px;white-space:nowrap" title="vs prior '+esc(diffDays(S.dr.start,S.dr.end)+1)+' days">'+lbl+'</span>';}
 /* one up/down delta vs a reference, with a "vs prev"/"vs LY" label and good/bad colour. o.pp = percentage-point metric, o.inv = down is good (refunds, fees). Returns '' when the reference isn't available. */
 function deltaBadge(cur,ref,label,o){o=o||{};if(ref==null||!isFinite(ref)||(!o.pp&&ref===0))return '';var up,lbl;if(o.pp){var diff=cur-ref;up=diff>0;lbl=(Math.abs(diff)<0.00005?'—':(up?'▲':'▼'))+' '+(Math.abs(diff)*100).toFixed(1)+'pp';}else{var dp=(cur-ref)/Math.abs(ref);up=dp>0;lbl=(Math.abs(dp)<0.0005?'—':(up?'▲':'▼'))+' '+fP(Math.abs(dp),1);}var flat=lbl.charAt(0)==='—',good=o.inv?!up:up,cls=flat?'neu':(good?'up':'dn');return '<span class="kd '+cls+'">'+lbl+' <span class="kdl">'+label+'</span></span>';}
-/* both deltas (vs previous period + vs last year) for a KPI value */
-function dBadge2(cur,prev,ly,o){var a=deltaBadge(cur,prev,'vs prev',o),b=deltaBadge(cur,ly,'vs LY',o);if(!b&&ly==null&&a)b='<span class="kd neu" title="No prior-year data loaded for this window">— <span class="kdl">vs LY</span></span>';return (a||b)?('<div class="kcmp">'+a+b+'</div>'):'';}
+/* both deltas (vs previous period + vs last year) for a KPI value, plus an optional third "vs <custom range>" delta.
+   cust = the KPI's value over the custom comparison window (or null when that window has no data / isn't loaded).
+   Pass cust only when CMP.on; sites that don't compute it (or when the Compare dropdown is off) omit it and the card is unchanged. */
+function dBadge2(cur,prev,ly,o,cust){var a=deltaBadge(cur,prev,'vs prev',o),b=deltaBadge(cur,ly,'vs LY',o);if(!b&&ly==null&&a)b='<span class="kd neu" title="No prior-year data loaded for this window">— <span class="kdl">vs LY</span></span>';
+ var c='';if(CMP.on&&cust!==undefined){c=deltaBadge(cur,cust,CMP.label,o);if(!c&&cust==null)c='<span class="kd neu" title="No data for the custom comparison window">— <span class="kdl">'+CMP.label+'</span></span>';}
+ return (a||b||c)?('<div class="kcmp">'+a+b+c+'</div>'):'';}
 var PLAT_LABELS=[['all','All channels'],['inhouse','In-House'],['digital','App & Web'],['3pd','3PD'],['catering','Catering']];
 function platOf(chan){return chan==='In-store'?'inhouse':chan==='App & Website'?'digital':(chan==='Delivery'||chan==='3PD Catering')?'3pd':chan==='Catering'?'catering':'other';}
 function weekSub(k){if(k.charAt(0)==='F'){var r=weekRange(k);return dShort(r[0])+'–'+(r[0].slice(5,7)===r[1].slice(5,7)?(+r[1].slice(8,10)):dShort(r[1]));}var p=k.split('-'),y=p[0],m=p[1],w=+p[2],s=(w-1)*7+1,e=w===4?+monthEnd(+y,+m).slice(8,10):w*7;return MON[+m-1]+' '+s+'–'+e;}
@@ -1258,9 +1289,10 @@ function attItemMix(F){
  var winAgg=function(s,e){var q=0,n=0;DATA.items.forEach(function(r){if(!r.d||r.d<s||r.d>e)return;if(groups.indexOf(r.grp)<0)return;if(F.loc.length&&F.loc.indexOf(r.loc)<0)return;if(F.ch.length&&F.ch.indexOf(r.menu)<0)return;if(F.cat.length&&F.cat.indexOf(r.grp)<0)return;if(!platOK(chanR(r)))return;q+=r.q;n+=r.n;});return {q:q,n:n};};
  var pr=priorRange(S.dr),pQ=null,pR=null;
  if(pr.full){var pa=winAgg(pr.start,pr.end);pQ=pa.q;pR=pa.n;}
- var W=cmpWindows(),lQ=null,lR=null;
+ var W=cmpWindows(),lQ=null,lR=null,cQ=W.cOn?null:undefined,cR=W.cOn?null:undefined;
  if(W.lOk){var la=winAgg(W.lStart,W.lEnd);lQ=la.q;lR=la.n;}
- var kpis='<div class="krow k4">'+kpi('a','Total '+mt+' Qty',fN(totQ),'items only',dBadge2(totQ,pQ,lQ))+kpi('g','Total Revenue',f$(totR),'net revenue',dBadge2(totR,pR,lR))+kpi('p','Top '+mt,top?esc(top.name):'—',top?fN(top.total)+' qty':'No data',null,true)+kpi('b','Distinct Items',fN(rows.length),'unique '+mt.toLowerCase()+' names in scope')+'</div>';
+ if(W.cOk){var ca=winAgg(W.cStart,W.cEnd);cQ=ca.q;cR=ca.n;}
+ var kpis='<div class="krow k4">'+kpi('a','Total '+mt+' Qty',fN(totQ),'items only',dBadge2(totQ,pQ,lQ,undefined,cQ))+kpi('g','Total Revenue',f$(totR),'net revenue',dBadge2(totR,pR,lR,undefined,cR))+kpi('p','Top '+mt,top?esc(top.name):'—',top?fN(top.total)+' qty':'No data',null,true)+kpi('b','Distinct Items',fN(rows.length),'unique '+mt.toLowerCase()+' names in scope')+'</div>';
  var sel='<select class="fb-sel" data-a="sel" data-k="mixType">'+['Entree','Drink','Side','Sweet'].map(function(t){return '<option value="'+t+'"'+(mt===t?' selected':'')+'>'+t+'</option>';}).join('')+'</select>'+tgl('attMixPlat',PLAT_LABELS,plat);
  return '<div class="lt-head" style="margin:16px 2px 10px"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><h3 style="font-size:14px;font-weight:700;text-transform:none;letter-spacing:0">Item mix · items only</h3>'+sel+'</div></div>'+kpis;
 }
@@ -1332,9 +1364,10 @@ function vAtt(){
  var byC=Array.from(group(ci,function(r){return chanR(r);})).map(function(e){var a=aggA(e[1]);a.name=e[0];return a;}).sort(function(a,b){return CHAN_ORDER.indexOf(a.name)-CHAN_ORDER.indexOf(b.name);}),byMn=Array.from(group(ci,function(r){return r.menu;})).map(function(e){var a=aggA(e[1]);a.name=e[0];return a;});
  var best=byI.filter(function(x){return x.n>=50;}).sort(function(a,b){return b.ra-a.ra;})[0]||byI[0],bestL=byL.slice().sort(function(a,b){return b.ra-a.ra;})[0];
  /* vs-prior comparable window (same length, immediately before) */
- var W=cmpWindows(),attAgg=function(s,e){return aggA(DATA.att.c.filter(function(r){return r.d>=s&&r.d<=e&&(!F.loc.length||F.loc.indexOf(r.loc)>=0)&&(!F.ch.length||F.ch.indexOf(r.menu)>=0);}));},ptot=W.pOk?attAgg(W.pStart,W.pEnd):null,ltot=W.lOk?attAgg(W.lStart,W.lEnd):null;
- if(ptot&&!ptot.n)ptot=null;if(ltot&&!ltot.n)ltot=null;
- var k='<div class="krow k6">'+kpi('a','Total Main Checks',fN(tot.n),'checks with a main item',dBadge2(tot.n,ptot&&ptot.n,ltot&&ltot.n))+kpi('g','Highest Attachment',esc(best.name),fP(best.ra,1)+' · '+fN(best.n)+' checks',null,true)+kpi('b','Best Performing Location',esc(bestL.name),fP(bestL.ra,1)+' · '+fN(bestL.n)+' checks',null,true)+kpi('p','Drink Checks',fN(tot.dr),fP(tot.rd,1)+' of main checks',dBadge2(tot.dr,ptot&&ptot.dr,ltot&&ltot.dr))+kpi('t','Side Checks',fN(tot.sd),fP(tot.rs,1)+' of main checks',dBadge2(tot.sd,ptot&&ptot.sd,ltot&&ltot.sd))+kpi('pk','Sweet Checks',fN(tot.sw),fP(tot.rw,1)+' of main checks',dBadge2(tot.sw,ptot&&ptot.sw,ltot&&ltot.sw))+'</div>';
+ var W=cmpWindows(),attAgg=function(s,e){return aggA(DATA.att.c.filter(function(r){return r.d>=s&&r.d<=e&&(!F.loc.length||F.loc.indexOf(r.loc)>=0)&&(!F.ch.length||F.ch.indexOf(r.menu)>=0);}));},ptot=W.pOk?attAgg(W.pStart,W.pEnd):null,ltot=W.lOk?attAgg(W.lStart,W.lEnd):null,ctot=W.cOk?attAgg(W.cStart,W.cEnd):null;
+ if(ptot&&!ptot.n)ptot=null;if(ltot&&!ltot.n)ltot=null;if(ctot&&!ctot.n)ctot=null;
+ var cv=function(k2){return W.cOn?(ctot?ctot[k2]:null):undefined;};
+ var k='<div class="krow k6">'+kpi('a','Total Main Checks',fN(tot.n),'checks with a main item',dBadge2(tot.n,ptot&&ptot.n,ltot&&ltot.n,undefined,cv('n')))+kpi('g','Highest Attachment',esc(best.name),fP(best.ra,1)+' · '+fN(best.n)+' checks',null,true)+kpi('b','Best Performing Location',esc(bestL.name),fP(bestL.ra,1)+' · '+fN(bestL.n)+' checks',null,true)+kpi('p','Drink Checks',fN(tot.dr),fP(tot.rd,1)+' of main checks',dBadge2(tot.dr,ptot&&ptot.dr,ltot&&ltot.dr,undefined,cv('dr')))+kpi('t','Side Checks',fN(tot.sd),fP(tot.rs,1)+' of main checks',dBadge2(tot.sd,ptot&&ptot.sd,ltot&&ltot.sd,undefined,cv('sd')))+kpi('pk','Sweet Checks',fN(tot.sw),fP(tot.rw,1)+' of main checks',dBadge2(tot.sw,ptot&&ptot.sw,ltot&&ltot.sw,undefined,cv('sw')))+'</div>';
  /* weekly trend (P9W1–W4 = days 1–7, 8–14, 15–21, 22–end) */
  var wk=Array.from(group(ci,function(r){return pweek(r.d).k;})).sort(function(a,b){return a[0]<b[0]?-1:1;}).map(function(e){var a=aggA(e[1]);a.l=pweek(e[1][0].d).l;a.s=weekSub(e[0]);return a;});
  var ATC={Overall:'#6d4bd0',Drink:'#9f7cef',Side:'#8b8694',Sweet:'#c3b0f2'};
@@ -1406,8 +1439,22 @@ function dateDropdown(){
  var body=cur+'<div class="dr-sec">Quick</div>'+opts.slice(0,4).map(row).join('')+'<div class="dr-div"></div><div class="dr-sec">'+(S.cal!=='month'&&FISCAL.length?'Fiscal periods (4-4-5, FY'+(fiscalOf(META.max||PERIOD.end)||{fy:''}).fy+')':'Calendar months')+'</div>'+opts.slice(4).map(row).join('')+'<div class="dr-div"></div><div class="dr-sec'+(customOn?' on':'')+'">Custom date range'+(customOn?' <span class="dr-cur-tag">active</span>':'')+'</div><div class="dr-dates'+(customOn?' on':'')+'"><div class="dr-dr">From <input type="date" data-a="dcs" min="'+esc(META.min||'')+'" max="'+esc(META.max||'')+'" value="'+(S.custom.s||dr.start)+'"></div><div class="dr-dr">To <input type="date" data-a="dce" min="'+esc(META.min||'')+'" max="'+esc(META.max||'')+'" value="'+(S.custom.e||dr.end)+'"></div><button class="dr-apply" data-a="apply">Apply range</button></div>';
  return dropdown('date',esc(dr.text||dr.label),190,body,320);
 }
+/* "Compare to" dropdown — adds a third, dated comparison badge (vs <range>) alongside the always-on vs-prev / vs-LY. */
+function cmpDropdown(){
+ var c=S.cmp||{mode:'off'},mode=c.mode||'off';
+ var dr=S.dr,len=diffDays(dr.start,dr.end)+1,ps=addDays(dr.start,-len),pe=addDays(dr.end,-len),ls=addYears(dr.start,-1),le=addYears(dr.end,-1);
+ var btn=mode==='off'?'Off':mode==='prev'?cmpLabel(ps,pe):mode==='ly'?cmpLabel(ls,le):(c.s&&c.e?cmpLabel(c.s<=c.e?c.s:c.e,c.s<=c.e?c.e:c.s):'Custom…');
+ var row=function(m,lab,sub){return '<div class="dr-it'+(mode===m?' on':'')+'" data-a="cmpmode" data-v="'+m+'"><span>'+lab+'</span>'+(sub?'<span class="dr-sub">'+esc(sub)+'</span>':'')+'</div>';};
+ var customOn=mode==='custom';
+ var fromV=S.cmpIn.s||(customOn&&c.s)||ps,toV=S.cmpIn.e||(customOn&&c.e)||pe;
+ var body='<div class="dr-cur"><span class="dr-cur-k">Extra comparison</span><span class="dr-cur-v">'+esc(mode==='off'?'None':btn)+'</span></div>'+
+  '<div class="dr-sec">Compare to</div>'+row('off','Off','no extra comparison')+row('prev','Previous period',dShort(ps)+'–'+dShort(pe))+row('ly','Last year',dShort(ls)+'–'+dShort(le))+
+  '<div class="dr-div"></div><div class="dr-sec'+(customOn?' on':'')+'">Custom range'+(customOn?' <span class="dr-cur-tag">active</span>':'')+'</div>'+
+  '<div class="dr-dates'+(customOn?' on':'')+'"><div class="dr-dr">From <input type="date" data-a="cmpcs" min="'+esc(META.min||'')+'" max="'+esc(META.max||'')+'" value="'+fromV+'"></div><div class="dr-dr">To <input type="date" data-a="cmpce" min="'+esc(META.min||'')+'" max="'+esc(META.max||'')+'" value="'+toV+'"></div><button class="dr-apply" data-a="cmpapply">Apply range</button></div>';
+ return dropdown('cmp',esc(btn),150,body,280);
+}
 function filterbar(){
- var t=TF[S.tab]||{},modLvl=(S.tab==='loccompare'&&T('lcLevel','item')==='modifier')||(S.tab==='chanmenu'&&T('chLevel','item')==='modifier'),h='<div class="fb"><div class="fb-r"><span class="fb-lbl">Calendar</span><div class="tgl-g"><button class="tgl'+(S.cal!=='month'?' on':'')+'" data-a="cal" data-v="fiscal" title="4-4-5 fiscal periods">Fiscal</button><button class="tgl'+(S.cal==='month'?' on':'')+'" data-a="cal" data-v="month" title="Calendar months">Month</button></div><div class="fb-sep"></div><span class="fb-lbl">Date range</span>'+dateDropdown();
+ var t=TF[S.tab]||{},modLvl=(S.tab==='loccompare'&&T('lcLevel','item')==='modifier')||(S.tab==='chanmenu'&&T('chLevel','item')==='modifier'),h='<div class="fb"><div class="fb-r"><span class="fb-lbl">Calendar</span><div class="tgl-g"><button class="tgl'+(S.cal!=='month'?' on':'')+'" data-a="cal" data-v="fiscal" title="4-4-5 fiscal periods">Fiscal</button><button class="tgl'+(S.cal==='month'?' on':'')+'" data-a="cal" data-v="month" title="Calendar months">Month</button></div><div class="fb-sep"></div><span class="fb-lbl">Date range</span>'+dateDropdown()+'<div class="fb-sep"></div><span class="fb-lbl">Compare</span>'+cmpDropdown();
  if(t.dn)h+='<div class="fb-sep"></div><span class="fb-lbl">Dining option</span>'+dropdown('dn',esc(chanLabel('dn',S.dn,'All Dining Options','Dining Options')),170,groupedCheck('dn','All Dining Options',META.dining,dnChan),280);
  if(S.tab==='meoverall'){var cur=T('meCh','ALL'),curLbl=meLabel(cur),rowsH='<div class="dr-it'+(cur==='ALL'?' on':'')+'" data-a="meset" data-v="ALL"><span>Overall</span></div><div class="dr-it'+(cur==='BL'?' on':'')+'" data-a="meset" data-v="BL"><span>Blended</span></div><div class="dr-div"></div>';
   chanGroups(META.dining,dnChan).forEach(function(g){var cv='cat:'+g.cat,col=chanColor(g.cat);
@@ -1500,7 +1547,7 @@ function placeDrop(app){
 function toast(msg){var t=document.getElementById('toast');t.textContent=msg;t.style.display='block';clearTimeout(toast._h);toast._h=setTimeout(function(){t.style.display='none';},6000);}
 
 /* ───────── data load / upload ───────── */
-function loadData(items,mods,pays,att,embedded,files){DATA.items=items;DATA.mods=mods;DATA.pays=pays;DATA.att=att;DATA.embedded=embedded;DATA.weekly=embedded?EMB_WEEKLY:null;DATA.files=files||[];computeMeta();computeAnchors();S.dr=defaultRange();S.ch=[];S.chan=[];S.cat=[];S.loc=[];S.dn=[];S.payStatus=['CAPTURED','AUTHORIZED'];S.imGrpSel=[];S.lcCatSel=[];S.lcGrpSel=[];S.lcMenuSel=[];S.lcModTypeSel=[];S.chCatSel=[];S.chGrpSel=[];S.chMenuSel=[];S.chModTypeSel=[];S.drill={};S.real=false;S.sort={};S.q={};S.t={};S.open=null;S.custom={s:'',e:''};}
+function loadData(items,mods,pays,att,embedded,files){DATA.items=items;DATA.mods=mods;DATA.pays=pays;DATA.att=att;DATA.embedded=embedded;DATA.weekly=embedded?EMB_WEEKLY:null;DATA.files=files||[];computeMeta();computeAnchors();S.dr=defaultRange();S.ch=[];S.chan=[];S.cat=[];S.loc=[];S.dn=[];S.payStatus=['CAPTURED','AUTHORIZED'];S.imGrpSel=[];S.lcCatSel=[];S.lcGrpSel=[];S.lcMenuSel=[];S.lcModTypeSel=[];S.chCatSel=[];S.chGrpSel=[];S.chMenuSel=[];S.chModTypeSel=[];S.drill={};S.real=false;S.sort={};S.q={};S.t={};S.open=null;S.custom={s:'',e:''};S.cmp={mode:'off',s:'',e:''};S.cmpIn={s:'',e:''};}
 function loadEmbedded(){loadData(EMB_ITEMS,decodeMods(EMB_MODS),decodePays(EMB_PAYS),decodeAtt(EMB_ATT),true);}
 function handleFiles(list){
  var files=Array.from(list);if(!files.length)return;
@@ -1537,6 +1584,8 @@ document.addEventListener('click',function(e){
  if(a==='sort'){var id=el.dataset.t,k=el.dataset.k,cur=S.sort[id];S.sort[id]=(cur&&cur.k===k)?{k:k,d:cur.d==='asc'?'desc':'asc'}:{k:k,d:el.dataset.s};render();return;}
  if(a==='dr'){var o=findOpt(el.dataset.i);if(o)S.dr=o;S.open=null;render();return;}
  if(a==='apply'){var s=S.custom.s||S.dr.start,en=S.custom.e||S.dr.end;if(s>en){var x=s;s=en;en=x;}S.dr={id:'custom',label:'Custom',start:s,end:en,text:dtext(s,en)};S.custom={s:'',e:''};S.open=null;render();return;}
+ if(a==='cmpmode'){var cm=el.dataset.v;if(cm==='custom'){S.cmp={mode:'custom',s:S.cmpIn.s||S.cmp.s||'',e:S.cmpIn.e||S.cmp.e||''};render();}else{S.cmp={mode:cm,s:'',e:''};S.cmpIn={s:'',e:''};S.open=null;render();}return;}
+ if(a==='cmpapply'){var cs=S.cmpIn.s||S.cmp.s,cen=S.cmpIn.e||S.cmp.e;if(!cs||!cen){toast('Pick both a From and a To date for the comparison.');return;}if(cs>cen){var cx=cs;cs=cen;cen=cx;}S.cmp={mode:'custom',s:cs,e:cen};S.cmpIn={s:'',e:''};S.open=null;render();return;}
  if(a==='chk'){var key=el.dataset.k,v=el.dataset.v;if(!S[key])S[key]=[];if(v==='')S[key]=[];else{var i=S[key].indexOf(v);if(i>=0)S[key].splice(i,1);else S[key].push(v);}render();return;}
  if(a==='real'){S.real=!S.real;render();return;}
  if(a==='hidebanner'){S.hideBanner=true;render();return;}
@@ -1569,6 +1618,7 @@ document.addEventListener('change',function(e){
  var a=el.dataset&&el.dataset.a;if(!a)return;
  if(a==='sel'){var k=el.dataset.k;if(k==='cat')S.cat=el.value;else S.t[k]=el.value;render();}
  if(a==='dcs')S.custom.s=el.value;if(a==='dce')S.custom.e=el.value;
+ if(a==='cmpcs')S.cmpIn.s=el.value;if(a==='cmpce')S.cmpIn.e=el.value;
 });
 document.addEventListener('input',function(e){var el=e.target;if(el.dataset&&el.dataset.a==='q'){S.q[el.dataset.t]=el.value;S.focus=el.id;render();}});
 function csvItemMix(){
